@@ -1,10 +1,11 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
+  Platform,
+  StatusBar,
   FlatList,
   ActivityIndicator,
 } from 'react-native';
@@ -24,56 +25,57 @@ const ChecklistHistoryScreen = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchHistory = async () => {
-      try {
-        if (!user?.email) return;
+    if (!user?.email) {
+      setLoading(false);
+      return;
+    }
 
-        const unsubscribe = firestore()
-          .collection('checklist_reports')
-          .where('submittedByEmail', '==', user.email)
-          .orderBy('updatedAt', 'desc')
-          .onSnapshot(
-            snapshot => {
-              if (snapshot) {
-                const fetchedReports = snapshot.docs.map(doc => ({
-                  id: doc.id,
-                  ...doc.data(),
-                }));
-                setReports(fetchedReports);
+    let unsubscribeFallback = null;
+    const unsubscribePrimary = firestore()
+      .collection('checklist_reports')
+      .where('submittedByEmail', '==', user.email)
+      .orderBy('updatedAt', 'desc')
+      .onSnapshot(
+        snapshot => {
+          if (snapshot) {
+            const fetchedReports = snapshot.docs.map(doc => ({
+              id: doc.id,
+              ...doc.data(),
+            }));
+            setReports(fetchedReports);
+          }
+          setLoading(false);
+        },
+        error => {
+          // Fallback to submittedAt if updatedAt indexing isn't ready
+          unsubscribeFallback = firestore()
+            .collection('checklist_reports')
+            .where('submittedByEmail', '==', user.email)
+            .orderBy('submittedAt', 'desc')
+            .onSnapshot(
+              snap2 => {
+                if (snap2) {
+                  const fetchedReports2 = snap2.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data(),
+                  }));
+                  setReports(fetchedReports2);
+                }
+                setLoading(false);
+              },
+              err2 => {
+                console.error('Failed to fetch checklist history', err2);
+                setLoading(false);
               }
-              setLoading(false);
-            },
-            error => {
-              // Fallback to submittedAt if updatedAt indexing isn't ready
-              firestore()
-                .collection('checklist_reports')
-                .where('submittedByEmail', '==', user.email)
-                .orderBy('submittedAt', 'desc')
-                .onSnapshot(snap2 => {
-                  if (snap2) {
-                    const fetchedReports2 = snap2.docs.map(doc => ({
-                      id: doc.id,
-                      ...doc.data(),
-                    }));
-                    setReports(fetchedReports2);
-                  }
-                  setLoading(false);
-                }, err2 => {
-                    console.error('Failed to fetch checklist history', err2);
-                    setLoading(false);
-                });
-            }
-          );
-          
-        return () => unsubscribe();
-      } catch (error) {
-        console.error('Error fetching history:', error);
-        setLoading(false);
-      }
+            );
+        }
+      );
+
+    return () => {
+      unsubscribePrimary?.();
+      unsubscribeFallback?.();
     };
-    
-    fetchHistory();
-  }, [user]);
+  }, [user?.email]);
 
   const Header = () => (
     <LinearGradient
@@ -93,7 +95,20 @@ const ChecklistHistoryScreen = () => {
 
   const renderReportCard = ({ item }) => {
     const timestamp = item.updatedAt || item.submittedAt;
-    const dateStr = timestamp ? moment(timestamp.toDate()).format('MMM DD, YYYY - hh:mm A') : 'Unknown Date';
+    let parsedDate = null;
+    if (timestamp) {
+      if (typeof timestamp.toDate === 'function') {
+        parsedDate = timestamp.toDate();
+      } else if (typeof timestamp._seconds === 'number') {
+        parsedDate = new Date(timestamp._seconds * 1000);
+      } else {
+        parsedDate = new Date(timestamp);
+      }
+    }
+    const dateStr =
+      parsedDate && !isNaN(parsedDate.getTime())
+        ? moment(parsedDate).format('MMM DD, YYYY - hh:mm A')
+        : 'Unknown Date';
 
     return (
       <View style={styles.reportCard}>
@@ -122,17 +137,19 @@ const ChecklistHistoryScreen = () => {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.centerContainer}>
+      <View style={styles.centerContainer}>
+        <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
         <Header />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={appTheme.colors.primary} />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <Header />
       {reports.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -148,18 +165,18 @@ const ChecklistHistoryScreen = () => {
           showsVerticalScrollIndicator={false}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#F5F6F1',
   },
   centerContainer: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#F5F6F1',
   },
   loadingContainer: {
     flex: 1,
@@ -170,8 +187,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
-    paddingTop: 20,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
   },
   backButton: {
     padding: 4,
@@ -188,13 +206,14 @@ const styles = StyleSheet.create({
   },
   reportCard: {
     backgroundColor: 'white',
-    borderRadius: appTheme.borderRadius.lg,
+    borderRadius: 18,
     padding: 16,
     marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    ...appTheme.shadows.small,
+    borderWidth: 1,
+    borderColor: '#E4EAD9',
   },
   reportInfo: {
     flex: 1,

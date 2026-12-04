@@ -1,63 +1,74 @@
 import { useNavigation } from '@react-navigation/native';
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
-import Icon from 'react-native-vector-icons/Ionicons';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useSelector } from 'react-redux';
-import Cart from '../assets/cart.png'
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { colors } from '../theme';
+import appTheme from '../abTheme';
 
 const CartIcon = () => {
   const navigation = useNavigation();
-  const { reduxItems } = useSelector(state => state.cart); 
-  // const itemCount = reduxItems.length;
-  const itemCount = Object.keys(reduxItems).length;
-console.log(reduxItems,"p")
+  const { reduxItems } = useSelector(state => state.cart);
+  const itemCount = Object.keys(reduxItems || {}).length;
+
   return (
-    <TouchableOpacity style={styles.cartContainer} onPress={() => navigation.navigate('CartScreen')}>
-      <View style={styles.iconWrapper}>
+    <TouchableOpacity
+      style={styles.cartContainer}
+      onPress={() => navigation.navigate('CartScreen')}
+      activeOpacity={0.8}
+    >
+      <View style={styles.iconBox}>
+        <MaterialIcons
+          name="shopping-cart"
+          size={22}
+          color={appTheme.colors.white}
+        />
         {itemCount > 0 && (
           <View style={styles.badge}>
-            <Text style={styles.badgeText}>{itemCount}</Text> 
+            <Text style={styles.badgeText}>
+              {itemCount > 99 ? '99+' : itemCount}
+            </Text>
           </View>
-       )}
+        )}
       </View>
-      <MaterialIcons name="shopping-cart" size={32} color={colors.text.onPrimary} />
     </TouchableOpacity>
   );
 };
 
 const styles = StyleSheet.create({
   cartContainer: {
-    // marginRight: 20,
-    alignItems: 'center', // Center the icon and label horizontally
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  iconWrapper: {
-    position: 'relative', // To position the badge on top of the icon
+  iconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
   },
   badge: {
     position: 'absolute',
-    right: -27, // Adjust positioning for the badge
-    top: -3, // Adjust positioning for the badge
-    backgroundColor: 'red', // Red badge background
-    width: 18,
+    right: -5,
+    top: -5,
+    backgroundColor: appTheme.colors.accent,
+    minWidth: 18,
     height: 18,
-    borderRadius: 13, // Circular badge
-    justifyContent: 'center', // Center the number vertically
-    alignItems: 'center', // Center the number horizontally
-    elevation: 3, // Shadow effect for the badge
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: appTheme.colors.white,
+    elevation: 3,
   },
   badgeText: {
-    color: 'white', // White text inside the badge
-    fontSize: 10, // Font size for the count
-    fontWeight: 'bold', // Bold font for the count
-  },
-  cartText: {
-    marginTop: 4, // Spacing between icon and label
-    fontSize: 20, // Slightly larger font for the label
-    color: 'red', // Mustard yellow for the label
-    fontWeight: 'bold', // Bold font for the label
-    textAlign: 'center', // Align the text to the center
+    color: appTheme.colors.white,
+    fontSize: 10,
+    fontWeight: '700',
   },
 });
 

@@ -1,10 +1,11 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
+  Platform,
+  StatusBar,
   ScrollView,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -49,7 +50,8 @@ const ChecklistSelectionScreen = () => {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <Header />
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <Text style={styles.subtitle}>Select a checklist to proceed</Text>
@@ -74,21 +76,22 @@ const ChecklistSelectionScreen = () => {
           </TouchableOpacity>
         ))}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#F5F6F1',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
-    paddingTop: 20,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
   },
   backButton: {
     padding: 4,
@@ -111,11 +114,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 16,
-    borderRadius: appTheme.borderRadius.lg,
-    marginBottom: 16,
-    ...appTheme.shadows.small,
+    borderRadius: 18,
+    marginBottom: 14,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: appTheme.colors.pastelGreen,
+    borderColor: '#E4EAD9',
   },
   iconContainer: {
     width: 50,

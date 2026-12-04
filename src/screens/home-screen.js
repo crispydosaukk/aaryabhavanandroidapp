@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,35 +8,29 @@ import {
   Image,
   Dimensions,
   RefreshControl,
-  SafeAreaView,
-  Animated,
   TextInput,
   Platform,
+  StatusBar,
 } from 'react-native';
 import { db } from '../firebase-config';
-import { 
-  collection, 
-  doc, 
-  getDoc, 
-  getDocs 
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
 } from '@react-native-firebase/firestore';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import {useNavigation} from '@react-navigation/native';
-import {useDispatch, useSelector} from 'react-redux';
-import {setCartData} from '../features/cart-slice';
+import { useNavigation } from '@react-navigation/native';
+import { useDispatch, useSelector } from 'react-redux';
+import { setCartData } from '../features/cart-slice';
 import LinearGradient from 'react-native-linear-gradient';
 import CartIcon from '../components/cart-icon';
 import ProfileIcon from '../components/profile-icon';
 import appTheme from '../abTheme';
-import logo from '../assets/abLogoIcon.png'; // Update with your new logo
+import logo from '../assets/abLogoIcon.png';
 
-const AnimatedFlatList = Animated.createAnimatedComponent(FlatList);
-const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
-
-const {width, height} = Dimensions.get('window');
-const CARD_WIDTH = (width - 48) / 2;
-const CARD_HEIGHT = CARD_WIDTH * 1;
-const HEADER_HEIGHT = height * 0.22;
+const { width } = Dimensions.get('window');
+const CARD_WIDTH = (width - 44) / 2;
 
 const HomeScreen = () => {
   const navigation = useNavigation();
@@ -46,11 +40,13 @@ const HomeScreen = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filteredCategories, setFilteredCategories] = useState([]);
   const [loading, setLoading] = useState(true);
-  const {user} = useSelector(state => state.user);
-  const scrollY = new Animated.Value(0);
+  const { user } = useSelector(state => state.user);
 
   const loadCartData = async () => {
     try {
+      if (!user?.id) {
+        return;
+      }
       const userCartRef = doc(db, 'userCart', user.id);
       const cartDoc = await getDoc(userCartRef);
       if (cartDoc.exists) {
@@ -60,16 +56,16 @@ const HomeScreen = () => {
       console.error('Failed to load cart data:', error);
     }
   };
-  
+
   const fetchCategories = async () => {
     try {
       setLoading(true);
       const catRef = collection(db, 'inventoryCategory');
       const querySnapshot = await getDocs(catRef);
       if (!querySnapshot.empty) {
-        const categoriesArray = querySnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data(),
+        const categoriesArray = querySnapshot.docs.map(docSnap => ({
+          id: docSnap.id,
+          ...docSnap.data(),
         }));
         setCategories(categoriesArray);
         setFilteredCategories(categoriesArray);
@@ -81,7 +77,7 @@ const HomeScreen = () => {
     }
   };
 
-  const onRefresh = React.useCallback(async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([loadCartData(), fetchCategories()]);
     setRefreshing(false);
@@ -103,133 +99,62 @@ const HomeScreen = () => {
     }
   }, [searchQuery, categories]);
 
-  const renderHeader = () => {
-    const headerTranslateY = scrollY.interpolate({
-      inputRange: [0, HEADER_HEIGHT],
-      outputRange: [0, -HEADER_HEIGHT * 0.6],
-      extrapolate: 'clamp',
-    });
+  const renderHeader = () => (
+    <LinearGradient
+      colors={[appTheme.colors.primary, appTheme.colors.secondary]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.headerGradient}
+    >
+      <View style={styles.headerTop}>
+        <ProfileIcon />
+        <View style={styles.logoContainer}>
+          <Image source={logo} style={styles.logo} resizeMode="contain" />
+        </View>
+        <CartIcon />
+      </View>
 
-    const headerScale = scrollY.interpolate({
-      inputRange: [-100, 0],
-      outputRange: [1.2, 1],
-      extrapolate: 'clamp',
-    });
+      {user?.name ? (
+        <Text style={styles.userName} numberOfLines={1}>
+          {user.name}
+        </Text>
+      ) : null}
 
-    const nameTranslateY = scrollY.interpolate({
-      inputRange: [0, 60],
-      outputRange: [0, 60], // Move the name down slightly
-      extrapolate: 'clamp',
-    });
-
-    const nameOpacity = scrollY.interpolate({
-      inputRange: [0, 30],
-      outputRange: [1, 1], // Optional: fade the name slightly on scroll
-      extrapolate: 'clamp',
-    });
-
-    // const searchTranslateY = scrollY.interpolate({
-    //   inputRange: [0, 80],
-    //   outputRange: [40, 0], // Search bar comes into view from below
-    //   extrapolate: 'clamp',
-    // });
-
-    // const searchOpacity = scrollY.interpolate({
-    //   inputRange: [20, 80],
-    //   outputRange: [0, 1], // Fade in search
-    //   extrapolate: 'clamp',
-    // });
-
-    const searchTranslateY = scrollY.interpolate({
-      inputRange: [0, 80],
-      outputRange: [0, -80],
-      extrapolate: 'clamp',
-    });
-
-    const searchOpacity = scrollY.interpolate({
-      inputRange: [0, 60],
-      outputRange: [1, 0],
-      extrapolate: 'clamp',
-    });
-
-    return (
-      <Animated.View
-        style={[
-          styles.header,
-          {
-            transform: [{translateY: headerTranslateY}, {scale: headerScale}],
-          },
-        ]}>
-        <AnimatedLinearGradient
-          colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-          start={{x: 0, y: 0}}
-          end={{x: 1, y: 1}}
-          style={styles.headerGradient}>
-          <View style={styles.headerTop}>
-            <ProfileIcon />
-            <View style={styles.logoContainer}>
-              {/* Replace with your actual logo */}
-              <Image source={logo} style={styles.logo} resizeMode="contain" />
-            </View>
-            <View style={styles.headerIcons}>
-              <CartIcon />
-            </View>
-          </View>
-
-          <Animated.View
-            style={[
-              styles.searchContainer,
-              
-              {
-                transform: [{translateY: nameTranslateY}],
-                opacity: nameOpacity,
-              },
-            ]}>
+      <View style={styles.searchContainer}>
+        <MaterialIcons
+          name="search"
+          size={20}
+          color="rgba(255, 255, 255, 0.88)"
+        />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search categories..."
+          placeholderTextColor="rgba(255, 255, 255, 0.78)"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity
+            onPress={() => setSearchQuery('')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
             <MaterialIcons
-              name="search"
-              size={24}
-              color={appTheme.colors.white}
+              name="close"
+              size={18}
+              color="rgba(255, 255, 255, 0.85)"
             />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search categories..."
-              placeholderTextColor={appTheme.colors.white + 'aa'}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-          </Animated.View>
+          </TouchableOpacity>
+        )}
+      </View>
+    </LinearGradient>
+  );
 
-          <View style={styles.headerContent}>
-            {/* <Text style={styles.greeting}>Welcome back,</Text> */}
-            <Animated.Text
-              style={[
-                styles.userName,
-                {
-                  transform: [{translateY: searchTranslateY}],
-                  opacity: searchOpacity,
-                },
-              ]}>
-              {user.name}
-            </Animated.Text>
-            {/* <Text style={styles.welcomeText}>Discover delicious recipes</Text> */}
-          </View>
-        </AnimatedLinearGradient>
-      </Animated.View>
-    );
-  };
-
-  const renderCategory = ({item, index}) => {
-    console.log(item.image,"img")
+  const renderCategory = ({ item, index }) => {
     return (
       <TouchableOpacity
         style={[
           styles.categoryItem,
-          {
-            marginLeft:
-              index % 2 === 0 ? appTheme.spacing.md : appTheme.spacing.sm,
-            marginRight:
-              index % 2 === 0 ? appTheme.spacing.sm : appTheme.spacing.md,
-          },
+          index % 2 === 0 ? styles.cardLeft : styles.cardRight,
         ]}
         onPress={() =>
           navigation.navigate('CategoryItemsScreen', {
@@ -237,26 +162,26 @@ const HomeScreen = () => {
             categoryName: item.category,
           })
         }
-        activeOpacity={0.9}>
+        activeOpacity={0.88}
+      >
         <View style={styles.imageContainer}>
           <Image
-            source={{uri: item.image}}
+            source={{ uri: item.image }}
             style={styles.categoryImage}
             resizeMode="cover"
           />
-          <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.7)']}
-            style={styles.imageOverlay}
-          />
-          <View style={styles.categoryContent}>
-            <Text style={styles.categoryText}>{item.category}</Text>
-            <View style={styles.arrowContainer}>
-              <MaterialIcons
-                name="arrow-forward"
-                size={20}
-                color={appTheme.colors.white}
-              />
-            </View>
+        </View>
+
+        <View style={styles.categoryFooter}>
+          <Text style={styles.categoryText} numberOfLines={2}>
+            {item.category}
+          </Text>
+          <View style={styles.arrowCircle}>
+            <MaterialIcons
+              name="chevron-right"
+              size={18}
+              color={appTheme.colors.primary}
+            />
           </View>
         </View>
       </TouchableOpacity>
@@ -265,31 +190,38 @@ const HomeScreen = () => {
 
   return (
     <View style={styles.container}>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="transparent"
+        translucent
+      />
       {renderHeader()}
-      <AnimatedFlatList
-        data={
-          filteredCategories
-        }
+
+      <FlatList
+        data={filteredCategories}
         renderItem={renderCategory}
         keyExtractor={item => item.id}
         numColumns={2}
         contentContainerStyle={styles.listContainer}
         showsVerticalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={Animated.event(
-          [{nativeEvent: {contentOffset: {y: scrollY}}}],
-          {useNativeDriver: true},
-        )}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
             colors={[appTheme.colors.primary]}
             tintColor={appTheme.colors.primary}
-            progressViewOffset={HEADER_HEIGHT}
           />
         }
-        ListHeaderComponent={<View style={{height: HEADER_HEIGHT - 40}} />}
+        ListHeaderComponent={
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Shop by Category</Text>
+            {filteredCategories.length > 0 ? (
+              <Text style={styles.sectionCount}>
+                {filteredCategories.length} categories
+              </Text>
+            ) : null}
+          </View>
+        }
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <MaterialIcons
@@ -303,7 +235,8 @@ const HomeScreen = () => {
             {!loading && (
               <TouchableOpacity
                 style={styles.refreshButton}
-                onPress={onRefresh}>
+                onPress={onRefresh}
+              >
                 <Text style={styles.refreshText}>Refresh</Text>
               </TouchableOpacity>
             )}
@@ -317,151 +250,148 @@ const HomeScreen = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.white,
-  },
-  header: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: HEADER_HEIGHT,
-    zIndex: 100,
-    overflow: 'hidden',
+    backgroundColor: '#F7F8F5',
   },
   headerGradient: {
-    flex: 1,
-    paddingHorizontal: Platform.OS === 'android' && appTheme.spacing.lg,
     paddingTop:
-      Platform.OS === 'android' && appTheme.spacing.md,
+      Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 16,
+    paddingBottom: 18,
+    paddingHorizontal: 16,
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
   },
   headerTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: Platform.OS === 'ios' && appTheme.spacing.lg,
-    paddingTop:
-      Platform.OS === 'ios' && appTheme.spacing.sm,
-    // alignItems: 'center',
-    // marginBottom: appTheme.spacing.sm,
-    // backgroundColor:"red"
-  },
-  logoContainer: {
-    // flex: 1,
-    marginRight: 5,
-  },
-  logo: {
-    width: 50,
-    height: 50,
-  },
-  headerIcons: {
-    flexDirection: 'row',
     alignItems: 'center',
   },
-  headerContent: {
-    marginTop: appTheme.spacing.sm,
-    flexDirection: 'row',
-    alignContent: 'center',
-    marginHorizontal: Platform.OS === 'ios' && appTheme.spacing.lg,
-    // paddingBottom:10
+  logoContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  greeting: {
-    fontSize: 18,
-    color: appTheme.colors.white,
-    opacity: 0.9,
-    marginBottom: 4,
+  logo: {
+    width: 82,
+    height: 50,
   },
   userName: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 20,
+    fontWeight: '700',
     color: appTheme.colors.white,
-    marginBottom: appTheme.spacing.sm,
-    textAlignVertical: 'bottom',
-  },
-  welcomeText: {
-    fontSize: 16,
-    color: appTheme.colors.white + 'cc',
-    marginBottom: appTheme.spacing.xl,
+    textAlign: 'center',
+    marginTop: 8,
+    marginBottom: 14,
+    letterSpacing: 0.3,
+    textShadowColor: 'rgba(0, 0, 0, 0.15)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.primary + 'aa',
-    borderRadius: appTheme.borderRadius.lg,
-    paddingHorizontal: appTheme.spacing.md,
-    height: 50,
-    marginTop: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    height: 46,
     borderWidth: 1,
-    borderColor: appTheme.colors.white + '33',
-    ...appTheme.shadows.large,
-    marginHorizontal: Platform.OS === 'ios' && appTheme.spacing.lg,
+    borderColor: 'rgba(255, 255, 255, 0.32)',
   },
   searchInput: {
     flex: 1,
-    marginLeft: appTheme.spacing.sm,
-    fontSize: 16,
+    marginLeft: 10,
+    fontSize: 15,
     color: appTheme.colors.white,
+    paddingVertical: 0,
     height: '100%',
-    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'Roboto',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: appTheme.colors.dark,
+    letterSpacing: 0.2,
+  },
+  sectionCount: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: appTheme.colors.secondary,
   },
   listContainer: {
-    paddingTop: appTheme.spacing.xl,
-    paddingBottom: appTheme.spacing.xl * 2,
+    paddingBottom: 105,
   },
   categoryItem: {
     width: CARD_WIDTH,
-    height: CARD_HEIGHT,
-    borderRadius: appTheme.borderRadius.lg,
-    marginBottom: appTheme.spacing.lg,
+    backgroundColor: appTheme.colors.white,
+    borderRadius: 16,
+    marginBottom: 14,
     overflow: 'hidden',
-    ...appTheme.shadows.medium,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 0, 0, 0.05)',
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+  },
+  cardLeft: {
+    marginLeft: 16,
+    marginRight: 6,
+  },
+  cardRight: {
+    marginLeft: 6,
+    marginRight: 16,
   },
   imageContainer: {
-    flex: 1,
+    width: '100%',
+    height: CARD_WIDTH * 0.84,
+    backgroundColor: '#F3F4F6',
     position: 'relative',
   },
   categoryImage: {
     width: '100%',
     height: '100%',
   },
-  imageOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '50%',
+  arrowCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EEF5EA',
+    borderWidth: 1,
+    borderColor: 'rgba(54, 103, 50, 0.14)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 8,
   },
-  categoryContent: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    padding: appTheme.spacing.md,
+  categoryFooter: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    minHeight: 54,
+    backgroundColor: appTheme.colors.white,
   },
   categoryText: {
     flex: 1,
-    fontSize: 18,
-    fontWeight: '600',
-    color: appTheme.colors.white,
-    marginRight: appTheme.spacing.sm,
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: {width: 1, height: 1},
-    textShadowRadius: 3,
-  },
-  arrowContainer: {
-    backgroundColor: appTheme.colors.secondary,
-    borderRadius: 20,
-    width: 32,
-    height: 32,
-    justifyContent: 'center',
-    alignItems: 'center',
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1F2937',
+    lineHeight: 19,
   },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingTop: 100,
+    paddingTop: 80,
     paddingHorizontal: appTheme.spacing.lg,
   },
   emptyText: {

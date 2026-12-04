@@ -6,15 +6,17 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  Alert,
   Image,
   SafeAreaView,
+  Platform,
+  StatusBar,
 } from 'react-native';
 import { useSelector } from 'react-redux';
 import { Plus, Calendar, Weight, AlertCircle, PoundSterling } from 'lucide-react-native';
 import WasteItemCard from '../components/wasteItemCard';
 import AddWasteModal from '../components/addWasteModel';
 import LoadingSpinner, { EmptyState } from '../components/supportingComponent';
+import CustomDialog from '../components/CustomDialog';
 import appTheme from '../abTheme';
 import firestore from '@react-native-firebase/firestore';
 
@@ -26,24 +28,28 @@ const WasteManagementScreen = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [totalWasteToday, setTotalWasteToday] = useState(0);
   const [totalWasteValue, setTotalWasteValue] = useState(0);
+  const [dialog, setDialog] = useState({ visible: false });
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
 
   useEffect(() => {
     if (!user?.id) {
       setLoading(false);
       return;
     }
-  
+
     const unsubscribe = firestore()
       .collection('wastage')
       .where('userId', '==', user.id)
       .orderBy('createdAt', 'desc')
+      .limit(50)
       .onSnapshot(
         (snapshot) => {
           const items = snapshot.docs.map(doc => ({
             id: doc.id,
-            ...doc.data()
+            ...doc.data(),
           }));
-  
+
           setWasteItems(items);
           calculateTodayStats(items);
           setLoading(false);
@@ -51,12 +57,17 @@ const WasteManagementScreen = () => {
         },
         (error) => {
           console.error('Error fetching waste items:', error);
-          Alert.alert('Error', 'Failed to load waste items');
+          setDialog({
+            visible: true,
+            type: 'error',
+            title: 'Load Failed',
+            message: 'Failed to load waste items. Please pull down to refresh.',
+          });
           setLoading(false);
           setRefreshing(false);
         }
       );
-  
+
     return () => unsubscribe();
   }, [user?.id]);
 
@@ -102,8 +113,30 @@ const WasteManagementScreen = () => {
     setTotalWasteValue(totalValue);
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
+    if (!user?.id) {
+      setRefreshing(false);
+      return;
+    }
     setRefreshing(true);
+    try {
+      const snapshot = await firestore()
+        .collection('wastage')
+        .where('userId', '==', user.id)
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+      const items = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+      setWasteItems(items);
+      calculateTodayStats(items);
+    } catch (error) {
+      console.error('Error refreshing waste items:', error);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleAddWaste = () => {
@@ -141,12 +174,13 @@ const WasteManagementScreen = () => {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={styles.container}>
         <View style={styles.topBar}>
           <Text style={styles.title}>Waste Management</Text>
-          <TouchableOpacity style={styles.addButton} onPress={handleAddWaste}>
-            <Plus size={24} color={appTheme.colors.white} />
+          <TouchableOpacity style={styles.addButton} onPress={handleAddWaste} activeOpacity={0.85}>
+            <Plus size={18} color={appTheme.colors.white} />
             <Text style={styles.addButtonText}>Add Waste</Text>
           </TouchableOpacity>
         </View>
@@ -184,82 +218,94 @@ const WasteManagementScreen = () => {
           onClose={() => setShowAddModal(false)}
           userId={user?.id}
         />
+        <CustomDialog
+          visible={dialog.visible}
+          type={dialog.type}
+          title={dialog.title}
+          message={dialog.message}
+          onClose={closeDialog}
+        />
       </View>
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: appTheme.colors.white,
-    marginBottom:90
+    backgroundColor: '#F6F7F2',
   },
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.white,
+    backgroundColor: '#F6F7F2',
   },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: appTheme.spacing.md,
-    paddingVertical: appTheme.spacing.sm,
-    backgroundColor: appTheme.colors.white,
+    paddingHorizontal: 18,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
+    paddingBottom: 14,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: '#E8ECE2',
   },
   title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: appTheme.colors.dark,
+    fontSize: 21,
+    fontWeight: '800',
+    color: '#1D261B',
   },
   addButton: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: appTheme.colors.primary,
-    paddingHorizontal: appTheme.spacing.md,
-    paddingVertical: appTheme.spacing.sm,
-    borderRadius: appTheme.borderRadius.md,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 20,
   },
   addButtonText: {
     color: appTheme.colors.white,
-    fontWeight: '600',
-    marginLeft: appTheme.spacing.xs,
+    fontWeight: '700',
+    fontSize: 13.5,
+    marginLeft: 5,
   },
   flatList: {
     flex: 1,
   },
   header: {
-    padding: appTheme.spacing.md,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 8,
   },
   statsContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: appTheme.spacing.md,
+    gap: 10,
   },
   statCard: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelGreen,
-    padding: appTheme.spacing.md,
-    borderRadius: appTheme.borderRadius.md,
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 15,
+    paddingHorizontal: 12,
+    borderRadius: 18,
     alignItems: 'center',
-    marginHorizontal: appTheme.spacing.xs,
+    borderWidth: 1,
+    borderColor: '#E4EAD9',
   },
   statValue: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: appTheme.colors.dark,
-    marginTop: appTheme.spacing.xs,
+    fontSize: 21,
+    fontWeight: '700',
+    color: '#1F2937',
+    marginTop: 6,
   },
   statLabel: {
     fontSize: 12,
-    color: appTheme.colors.dark,
+    color: '#374151',
     textAlign: 'center',
-    marginTop: appTheme.spacing.xs,
+    marginTop: 4,
+    fontWeight: '500',
   },
   listContainer: {
-    paddingBottom: 20,
+    paddingBottom: 105,
     flexGrow: 1,
   },
 });

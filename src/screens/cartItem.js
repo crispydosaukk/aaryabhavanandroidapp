@@ -21,16 +21,10 @@ const CartItem = ({
     item.allowZeroOrder === true ||
     item.allowZeroOrder === 'true' ||
     item.shelfLife === 'S';
-  const isIncreaseDisabled = !allowZeroOrder && currentQuantity >= (item.availableQuantity ?? 0);
+  const isIncreaseDisabled = !allowZeroOrder && Number(item.availableQuantity ?? 0) <= 0;
 
   const handleRemove = () => {
-    Animated.timing(fadeAnim, {
-      toValue: 0,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => {
-      onRemove(item);
-    });
+    onRemove(item);
   };
 
   return (
@@ -53,33 +47,48 @@ const CartItem = ({
       </View>
 
       <View style={styles.rightContainer}>
-        {isUpdating ? (
-          <ActivityIndicator size="small" color={appTheme.colors.primary} />
-        ) : (
-          <View style={styles.quantityControls}>
-            <TouchableOpacity
-              style={[styles.quantityButton, currentQuantity <= 1 && styles.quantityButtonDisabled]}
-              onPress={() => onQuantityChange(item, 'decrease')}
-              disabled={currentQuantity <= 1}>
-              <Text style={styles.quantityButtonText}>−</Text>
-            </TouchableOpacity>
-            <Text style={styles.quantityText}>{currentQuantity}</Text>
-            <TouchableOpacity
-              style={[styles.quantityButton, isIncreaseDisabled && styles.quantityButtonDisabled]}
-              onPress={() => onQuantityChange(item, 'increase')}
-              disabled={isIncreaseDisabled}>
-              <Text style={styles.quantityButtonText}>+</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+        <View style={styles.quantityControls}>
+          <TouchableOpacity
+            style={[
+              styles.decreaseButton,
+              currentQuantity <= 1 && styles.decreaseButtonDisabled,
+            ]}
+            onPress={() => onQuantityChange(item, 'decrease')}
+            disabled={currentQuantity <= 1}
+            activeOpacity={0.75}
+          >
+            <Text
+              style={[
+                styles.decreaseButtonText,
+                currentQuantity <= 1 && styles.disabledButtonText,
+              ]}
+            >
+              −
+            </Text>
+          </TouchableOpacity>
+          <Text style={styles.quantityText}>{currentQuantity}</Text>
+          <TouchableOpacity
+            style={[
+              styles.increaseButton,
+              isIncreaseDisabled && styles.increaseButtonDisabled,
+            ]}
+            onPress={() => onQuantityChange(item, 'increase')}
+            disabled={isIncreaseDisabled}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.increaseButtonText}>+</Text>
+          </TouchableOpacity>
+        </View>
 
         <TouchableOpacity
           style={styles.removeButton}
           onPress={handleRemove}
-          disabled={isUpdating}>
+          disabled={isUpdating}
+          activeOpacity={0.75}
+        >
           <Icon
             name="trash-can-outline"
-            size={24}
+            size={20}
             color={appTheme.colors.accent}
           />
         </TouchableOpacity>
@@ -89,191 +98,126 @@ const CartItem = ({
 };
 
 const styles = StyleSheet.create({
-  // Copy all the relevant styles from your CartScreen styles
-  // that are used by the CartItem component
   itemContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     backgroundColor: appTheme.colors.white,
-    borderRadius: appTheme.borderRadius.lg,
+    borderRadius: 18,
     marginBottom: 12,
-    padding: 16,
-    shadowColor: appTheme.colors.dark,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(205, 165, 65, 0.16)',
+    shadowColor: '#2D240C',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
     elevation: 2,
-  },
-  container: {
-    flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
-  },
-  headerContainer: {
-    paddingVertical: 24,
-    paddingHorizontal: 20,
-    ...appTheme.shadows.medium,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: appTheme.colors.white,
-    marginBottom: 4,
-  },
-  itemCount: {
-    fontSize: 16,
-    color: appTheme.colors.white + 'CC',
-  },
-  listContainer: {
-    padding: 16,
-    flexGrow: 1,
-  },
-  itemContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: appTheme.colors.white,
-    borderRadius: appTheme.borderRadius.lg,
-    marginBottom: 12,
-    padding: 16,
-    ...appTheme.shadows.small,
   },
   itemDetails: {
     flex: 1,
-    marginRight: 16,
+    marginRight: 12,
   },
   itemHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 4,
+    flexWrap: 'wrap',
+    marginBottom: 3,
   },
   itemTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: appTheme.colors.dark,
+    fontSize: 16.5,
+    fontWeight: '700',
+    color: '#1F2937',
     marginRight: 8,
   },
   derivedBadge: {
     backgroundColor: appTheme.colors.pastelPeach,
-    borderRadius: 4,
-    paddingHorizontal: 6,
+    borderRadius: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
   },
   derivedBadgeText: {
-    fontSize: 12,
+    fontSize: 11,
     color: appTheme.colors.secondary,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
   itemBrand: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
-    marginBottom: 4,
-  },
-  itemPrice: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: appTheme.colors.primary,
-    marginBottom: 4,
+    fontSize: 13,
+    color: '#6B7280',
+    marginBottom: 2,
   },
   itemStock: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
-  },
-  lowStock: {
-    color: appTheme.colors.accent,
-    fontWeight: 'bold',
+    fontSize: 12.5,
+    color: '#6B7280',
   },
   rightContainer: {
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   quantityControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.pastelGreen,
-    borderRadius: appTheme.borderRadius.md,
-    padding: 4,
-    ...appTheme.shadows.small,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#DCE5D3',
+    backgroundColor: appTheme.colors.white,
+    overflow: 'hidden',
   },
-  quantityButton: {
-    backgroundColor: appTheme.colors.primary,
-    borderRadius: 6,
-    width: 28,
-    height: 28,
+  decreaseButton: {
+    width: 34,
+    height: '100%',
+    backgroundColor: '#FCE8E8',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  quantityButtonDisabled: {
-    backgroundColor: appTheme.colors.pastelPink,
+  decreaseButtonDisabled: {
+    backgroundColor: '#FAF2F2',
   },
-  quantityButtonText: {
+  decreaseButtonText: {
+    fontSize: 18,
+    color: '#D9383A',
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  disabledButtonText: {
+    color: '#E4A8A8',
+  },
+  increaseButton: {
+    width: 34,
+    height: '100%',
+    backgroundColor: appTheme.colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  increaseButtonDisabled: {
+    backgroundColor: '#C8D6C3',
+  },
+  increaseButtonText: {
     fontSize: 18,
     color: appTheme.colors.white,
-    fontWeight: '600',
+    fontWeight: '700',
+    lineHeight: 20,
   },
   quantityText: {
-    fontSize: 16,
-    fontWeight: '500',
-    marginHorizontal: 12,
-    color: appTheme.colors.dark,
+    minWidth: 34,
+    textAlign: 'center',
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1F2937',
   },
   removeButton: {
-    padding: 8,
-    marginTop: 8,
-  },
-  footerContainer: {
-    backgroundColor: appTheme.colors.white,
-    padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: appTheme.colors.pastelGreen,
-    ...appTheme.shadows.medium,
-  },
-  totalContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  totalLabel: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: appTheme.colors.dark,
-  },
-  totalAmount: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: appTheme.colors.primary,
-  },
-  placeOrderButton: {
-    borderRadius: appTheme.borderRadius.lg,
-    overflow: 'hidden',
-    ...appTheme.shadows.small,
-  },
-  placeOrderGradient: {
-    padding: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeOrderButtonText: {
-    color: appTheme.colors.white,
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  emptyCartContainer: {
-    flex: 1,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#F3D2D2',
+    backgroundColor: '#FFF8F8',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 48,
+    marginLeft: 10,
   },
-  emptyCartText: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: appTheme.colors.dark,
-    marginBottom: 8,
-  },
-  emptyCartSubtext: {
-    fontSize: 16,
-    color: appTheme.colors.dark + '80',
-  },
-  // ... include all other necessary styles
 });
 
 export default CartItem;

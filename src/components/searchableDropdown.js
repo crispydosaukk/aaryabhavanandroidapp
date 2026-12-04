@@ -5,15 +5,12 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  FlatList,
+  ScrollView,
   StyleSheet,
   ActivityIndicator,
-  Dimensions,
 } from 'react-native';
-import { Search, ChevronDown } from 'lucide-react-native';
+import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import appTheme from '../abTheme';
-
-const { height: screenHeight } = Dimensions.get('window');
 
 const SearchableDropdown = ({
   items = [],
@@ -26,26 +23,32 @@ const SearchableDropdown = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchText, setSearchText] = useState(value);
+  const [isSearching, setIsSearching] = useState(false);
   const [filteredItems, setFilteredItems] = useState([]);
   const inputRef = useRef(null);
 
   useEffect(() => {
     setSearchText(value);
+    if (!value) {
+      setIsSearching(false);
+    }
   }, [value]);
 
   useEffect(() => {
-    if (searchText.length === 0) {
-      setFilteredItems(items.slice(0, 20)); // Show first 20 items when no search
+    if (!isSearching || searchText.trim().length === 0) {
+      setFilteredItems(items.slice(0, 30));
     } else {
+      const q = searchText.trim().toLowerCase();
       const filtered = items.filter(item =>
-        item.title.toLowerCase().includes(searchText.toLowerCase())
+        (item.title || '').toLowerCase().includes(q)
       );
-      setFilteredItems(filtered.slice(0, 20)); // Limit to 20 results
+      setFilteredItems(filtered.slice(0, 30));
     }
-  }, [searchText, items]);
+  }, [searchText, isSearching, items]);
 
   const handleTextChange = (text) => {
     setSearchText(text);
+    setIsSearching(text.trim().length > 0);
     if (onChangeText) {
       onChangeText(text);
     }
@@ -56,6 +59,7 @@ const SearchableDropdown = ({
 
   const handleItemSelect = (item) => {
     setSearchText(item.title);
+    setIsSearching(false);
     setIsOpen(false);
     if (onItemSelect) {
       onItemSelect(item);
@@ -63,30 +67,41 @@ const SearchableDropdown = ({
     inputRef.current?.blur();
   };
 
-  const toggleDropdown = () => {
-    setIsOpen(!isOpen);
-    if (!isOpen) {
-      inputRef.current?.focus();
+  const handleClear = () => {
+    setSearchText('');
+    setIsSearching(false);
+    setIsOpen(true);
+    if (onChangeText) {
+      onChangeText('');
     }
+    inputRef.current?.focus();
+  };
+
+  const toggleDropdown = () => {
+    const nextOpen = !isOpen;
+    setIsSearching(false);
+    setIsOpen(nextOpen);
   };
 
   const renderItem = ({ item }) => {
-    console.log(item,'DROP ITEM')
-    return(
-    
-    <TouchableOpacity
-      style={styles.dropdownItem}
-      onPress={() => handleItemSelect(item)}
-    >
-      <View style={styles.itemContent}>
-        <Text style={styles.itemTitle}>{item.title}</Text>
-        <View style={styles.itemDetails}>
-          <Text style={styles.itemUnit}>{item.units}</Text>
-          <Text style={styles.itemPrice}>£{item.sellingPrice}</Text>
+    const isSelected = value && item.title === value;
+    return (
+      <TouchableOpacity
+        style={[styles.dropdownItem, isSelected && styles.dropdownItemSelected]}
+        onPress={() => handleItemSelect(item)}
+      >
+        <View style={styles.itemContent}>
+          <Text style={[styles.itemTitle, isSelected && styles.itemTitleSelected]}>
+            {item.title}
+          </Text>
+          <View style={styles.itemDetails}>
+            {!!item.units && <Text style={styles.itemUnit}>{item.units}</Text>}
+            <Text style={styles.itemPrice}>£{item.sellingPrice}</Text>
+          </View>
         </View>
-      </View>
-    </TouchableOpacity>
-  )};
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -95,18 +110,31 @@ const SearchableDropdown = ({
           ref={inputRef}
           style={styles.input}
           placeholder={placeholder}
+          placeholderTextColor="#9AA295"
           value={searchText}
           onChangeText={handleTextChange}
-          onFocus={() => setIsOpen(true)}
+          onFocus={() => {
+            setIsSearching(false);
+            setIsOpen(true);
+          }}
         />
+        {searchText?.length > 0 && (
+          <TouchableOpacity
+            style={styles.clearButton}
+            onPress={handleClear}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+          >
+            <MaterialIcons name="close" size={18} color="#8D9687" />
+          </TouchableOpacity>
+        )}
         <TouchableOpacity style={styles.dropdownButton} onPress={toggleDropdown}>
           {loading ? (
             <ActivityIndicator size="small" color={appTheme.colors.primary} />
           ) : (
-            <ChevronDown 
-              size={20} 
+            <MaterialIcons
+              name={isOpen ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
+              size={22}
               color={appTheme.colors.primary}
-              style={[styles.chevron, isOpen && styles.chevronUp]} 
             />
           )}
         </TouchableOpacity>
@@ -116,9 +144,17 @@ const SearchableDropdown = ({
         <View style={[styles.dropdown, { maxHeight }]}>
           {filteredItems.length === 0 ? (
             <View style={styles.emptyState}>
-              <Search size={24} color={appTheme.colors.primary} />
+              {loading ? (
+                <ActivityIndicator size="small" color={appTheme.colors.primary} />
+              ) : (
+                <MaterialIcons name="search" size={24} color={appTheme.colors.primary} />
+              )}
               <Text style={styles.emptyText}>
-                {searchText.length > 0 ? 'No items found' : 'Start typing to search'}
+                {loading
+                  ? 'Loading items...'
+                  : searchText.length > 0
+                  ? 'No items found'
+                  : 'Start typing to search'}
               </Text>
               {searchText.length > 0 && (
                 <Text style={styles.emptySubtext}>
@@ -127,14 +163,18 @@ const SearchableDropdown = ({
               )}
             </View>
           ) : (
-            <FlatList
-              data={filteredItems}
-              renderItem={renderItem}
-              keyExtractor={(item) => `${item.type}-${item.id}`}
-              style={styles.list}
-              showsVerticalScrollIndicator={false}
+            <ScrollView
+              style={[styles.list, { maxHeight }]}
+              showsVerticalScrollIndicator={true}
               nestedScrollEnabled
-            />
+              keyboardShouldPersistTaps="handled"
+            >
+              {filteredItems.map((item, idx) => (
+                <View key={`${item.type || item.collection || 'item'}-${item.id || item.refId || idx}`}>
+                  {renderItem({ item })}
+                </View>
+              ))}
+            </ScrollView>
           )}
         </View>
       )}
@@ -144,25 +184,34 @@ const SearchableDropdown = ({
 
 const styles = StyleSheet.create({
   container: {
-    position: 'relative',
-    zIndex: 1000,
+    width: '100%',
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: appTheme.borderRadius.md,
-    backgroundColor: appTheme.colors.white,
+    borderColor: '#DCE4D3',
+    borderRadius: 12,
+    backgroundColor: '#F8FAF5',
+    minHeight: 48,
+    paddingLeft: 6,
   },
   input: {
     flex: 1,
-    padding: appTheme.spacing.sm,
-    fontSize: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    fontSize: 15,
     color: appTheme.colors.dark,
   },
   dropdownButton: {
-    padding: appTheme.spacing.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  clearButton: {
+    paddingHorizontal: 6,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -173,26 +222,28 @@ const styles = StyleSheet.create({
     transform: [{ rotate: '180deg' }],
   },
   dropdown: {
-    position: 'absolute',
-    top: '100%',
-    left: 0,
-    right: 0,
+    marginTop: 6,
     backgroundColor: appTheme.colors.white,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderTopWidth: 0,
-    borderBottomLeftRadius: appTheme.borderRadius.md,
-    borderBottomRightRadius: appTheme.borderRadius.md,
-    ...appTheme.shadows.medium,
-    zIndex: 1001,
+    borderColor: '#DCE5D3',
+    borderRadius: 12,
+    overflow: 'hidden',
   },
   list: {
     flexGrow: 0,
   },
   dropdownItem: {
-    padding: appTheme.spacing.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: '#f5f5f5',
+  },
+  dropdownItemSelected: {
+    backgroundColor: '#F2F8EE',
+  },
+  itemTitleSelected: {
+    fontWeight: '700',
+    color: appTheme.colors.primary,
   },
   itemContent: {
     flexDirection: 'row',

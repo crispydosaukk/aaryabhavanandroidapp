@@ -9,10 +9,11 @@ import {
   ActivityIndicator,
   Animated,
   Platform,
-  StyleSheet
+  StyleSheet,
+  StatusBar,
 } from 'react-native';
 // import { firestore } from '../firebase-config';
-import firestore from '@react-native-firebase/firestore';
+import firestore, { increment } from '@react-native-firebase/firestore';
 import { useDispatch, useSelector } from 'react-redux';
 import { addItemToCart, removeItemFromCart } from '../features/cart-slice';
 import Toast from '../components/toast';
@@ -99,22 +100,20 @@ const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
           <TouchableOpacity
             style={styles.addButton}
             onPress={() => {
-              onQuantityChange(item, 'increase')
+              onQuantityChange(item, 'increase');
             }}
-            disabled={isAddLoading} // Disable button during loading
+            disabled={isAddLoading}
+            activeOpacity={0.85}
           >
             {isAddLoading && isItemLoading ? (
-              <ActivityIndicator size="small" color={appTheme.colors.white} />
+              <View style={styles.addButtonGradient}>
+                <ActivityIndicator size="small" color={appTheme.colors.white} />
+              </View>
             ) : (
-              <LinearGradient
-                colors={[appTheme.colors.secondary, appTheme.colors.secondary]}
-                
-              >
-                <View style={[styles.addButtonGradient]}>
-                <Icon name="cart-plus" size={20} color={appTheme.colors.white} />
+              <View style={styles.addButtonGradient}>
+                <Icon name="cart-plus" size={18} color={appTheme.colors.white} />
                 <Text style={styles.addButtonText}>Add</Text>
-                </View>
-              </LinearGradient>
+              </View>
             )}
           </TouchableOpacity>
         ) : (
@@ -123,6 +122,7 @@ const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
               style={styles.quantityButton}
               onPress={() => onQuantityChange(item, 'decrease')}
               disabled={isAddLoading}
+              activeOpacity={0.75}
             >
               {isAddLoading ? (
                 <ActivityIndicator size="small" color={appTheme.colors.white} />
@@ -130,19 +130,20 @@ const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
                 <Text style={styles.quantityButtonText}>−</Text>
               )}
             </TouchableOpacity>
-            
+
             <Text style={styles.quantityText}>
               {isAddLoading ? (
-                <ActivityIndicator size="small" color={appTheme.colors.primary} />
+                <ActivityIndicator size="small" color={appTheme.colors.white} />
               ) : (
                 currentQuantity
               )}
             </Text>
-            
+
             <TouchableOpacity
               style={styles.quantityButton}
               onPress={() => onQuantityChange(item, 'increase')}
               disabled={isAddLoading}
+              activeOpacity={0.75}
             >
               {isAddLoading ? (
                 <ActivityIndicator size="small" color={appTheme.colors.white} />
@@ -166,13 +167,13 @@ const CategoryItemsScreen = ({ route }) => {
   const { reduxItems } = useSelector(state => state.cart);
   const dispatch = useDispatch();
   const navigation = useNavigation();
-  const userId = user.id;
+  const userId = user?.id;
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const flatListRef = useRef(null);
   const scrollY = useRef(new Animated.Value(0)).current;
 
-  const cartItemsCount = Object.values(reduxItems).reduce(
+  const cartItemsCount = Object.values(reduxItems || {}).reduce(
     (sum, item) => sum + (item.quantity || 0),
     0
   );
@@ -201,10 +202,12 @@ const CategoryItemsScreen = ({ route }) => {
         // Process inventory items (show all)
         if (!inventorySnapshot.empty) {
           inventorySnapshot.forEach(doc => {
+            const data = doc.data() || {};
             combinedItems.push({
+              ...data,
+              id: data.id ?? doc.id,
               refId: doc.id,
               collection: 'inventoryItems',
-              ...doc.data()
             });
           });
         }
@@ -212,10 +215,12 @@ const CategoryItemsScreen = ({ route }) => {
         // Process ingredients (only showInMobile: true)
         if (!ingredientsSnapshot.empty) {
           ingredientsSnapshot.forEach(doc => {
+            const data = doc.data() || {};
             combinedItems.push({
+              ...data,
+              id: data.id ?? doc.id,
               refId: doc.id,
               collection: 'ingredients',
-              ...doc.data()
             });
           });
         }
@@ -250,15 +255,24 @@ const CategoryItemsScreen = ({ route }) => {
   );
 
   const handleQuantityChange = useCallback(async (item, action) => {
-    const currentQuantity = reduxItems[item.id]?.quantity || 0;
-    const availableQuantity = parseInt(item.availableQuantity || 0, 10);
-    const allowZeroOrder = 
-      item.allowZeroOrder === true || 
-      item.allowZeroOrder === 'true' || 
+    if (!userId) {
+      showToast('Session expired. Please login again.');
+      return;
+    }
+
+    const itemKey = item.id ?? item.refId;
+    const targetDocId = item.refId || item.id;
+    const safeReduxItems = reduxItems || {};
+    const currentQuantity = safeReduxItems[itemKey]?.quantity || 0;
+    const parsedAvailable = Number(item.availableQuantity);
+    const availableQuantity = Number.isFinite(parsedAvailable) ? parsedAvailable : 0;
+    const allowZeroOrder =
+      item.allowZeroOrder === true ||
+      item.allowZeroOrder === 'true' ||
       item.shelfLife === 'S';
-  
+
     let newQuantity = action === 'increase' ? currentQuantity + 1 : currentQuantity - 1;
-  
+
     // Validate quantity bounds
     if (!allowZeroOrder && newQuantity > availableQuantity) {
       showToast('Maximum available quantity reached');
@@ -266,63 +280,62 @@ const CategoryItemsScreen = ({ route }) => {
     } else if (newQuantity < 0) {
       newQuantity = 0;
     }
-  
+
     const delta = newQuantity - currentQuantity;
     const updatedAvailableQuantity = availableQuantity - delta;
-  
+
     try {
       // Firestore batch update
       const batch = firestore().batch();
-      const itemRef = firestore().collection(item.collection || 'inventoryItems').doc(item.refId);
-  
+      const itemRef = firestore().collection(item.collection || 'inventoryItems').doc(targetDocId);
+
       batch.update(itemRef, {
         availableQuantity: updatedAvailableQuantity,
-        soldQuantity: firestore.FieldValue.increment(delta),
+        soldQuantity: increment(delta),
       });
-  
+
       await batch.commit();
-  
+
       // Update local item list state
       setItems(prevItems =>
         prevItems.map(i =>
-          i.id === item.id
+          (i.id ?? i.refId) === itemKey
             ? {
                 ...i,
                 availableQuantity: updatedAvailableQuantity,
-                soldQuantity: (i.soldQuantity || 0) + delta,
+                soldQuantity: (Number(i.soldQuantity) || 0) + delta,
               }
             : i
         )
       );
-  
-      // Update Redux cart state
-      if (newQuantity === 0) {
-        dispatch(removeItemFromCart(item.id));
-      } else {
-        dispatch(
-          addItemToCart({
-            ...item,
-            quantity: newQuantity,
-            availableQuantity: updatedAvailableQuantity,
-          })
-        );
-      }
-  
-      // Build updated cart object
-      const updatedCart = { ...reduxItems };
-      if (newQuantity === 0) {
-        delete updatedCart[item.id];
-      } else {
-        updatedCart[item.id] = {
+
+      const updatedItemPayload = Object.fromEntries(
+        Object.entries({
           ...item,
+          id: itemKey,
           quantity: newQuantity,
           availableQuantity: updatedAvailableQuantity,
-        };
+        }).filter(([, val]) => val !== undefined)
+      );
+
+      // Update Redux cart state
+      if (newQuantity === 0) {
+        dispatch(removeItemFromCart(itemKey));
+      } else {
+        dispatch(addItemToCart(updatedItemPayload));
       }
-  
+
+      // Build updated cart object
+      const updatedCart = { ...safeReduxItems };
+      if (newQuantity === 0) {
+        delete updatedCart[itemKey];
+      } else {
+        updatedCart[itemKey] = updatedItemPayload;
+      }
+
       // Update Firestore user cart
       await firestore().collection('userCart').doc(userId).set(updatedCart);
-  
+
       // Show appropriate toast
       if (newQuantity === 1 && action === 'increase') {
         showToast('Item added to cart!');
@@ -330,8 +343,9 @@ const CategoryItemsScreen = ({ route }) => {
         showToast('Item removed from cart.');
       }
     } catch (error) {
-      console.error('Error updating item:', error);
-      showToast('Failed to update quantity. Please try again.');
+      console.error('Error updating item:', error?.code, error?.message, error);
+      const reason = error?.code ? ` (${error.code})` : '';
+      showToast(`Failed to update quantity${reason}. Please try again.`);
     }
   }, [reduxItems, dispatch, userId]);
   
@@ -340,7 +354,7 @@ const CategoryItemsScreen = ({ route }) => {
     <CategoryItem
       item={item}
       onQuantityChange={handleQuantityChange}
-      cartItem={reduxItems[item.id]}
+      cartItem={(reduxItems || {})[item.id ?? item.refId]}
       // isAddLoading={isAddLoading}
     />
   ), [reduxItems, handleQuantityChange]);
@@ -400,42 +414,51 @@ const CategoryItemsScreen = ({ route }) => {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.safeArea}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <LinearGradient
         colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-        style={[styles.header,{height:Platform.OS=="ios" ?"8%":"7%",}]}
+        style={styles.header}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 0 }}
       >
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButton}
+          activeOpacity={0.8}
         >
           <Icon2
             name="arrow-back"
-            size={24}
+            size={20}
             color={appTheme.colors.white}
           />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{categoryName}</Text>
-        <View style={{ width: 24 }} /> {/* Spacer for alignment */}
+        <Text style={styles.headerTitle} numberOfLines={1}>{categoryName}</Text>
       </LinearGradient>
 
       <View style={styles.container}>
         <View style={styles.searchContainer}>
-          <Icon 
-            name="magnify" 
-            size={20} 
-            color={appTheme.colors.dark + '80'} 
-            style={styles.searchIcon} 
+          <Icon
+            name="magnify"
+            size={20}
+            color="#8C948A"
+            style={styles.searchIcon}
           />
           <TextInput
             style={styles.searchInput}
             placeholder="Search items..."
-            placeholderTextColor={appTheme.colors.dark + '80'}
+            placeholderTextColor="#9CA3AF"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setSearchQuery('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Icon name="close-circle" size={18} color="#9CA3AF" />
+            </TouchableOpacity>
+          )}
         </View>
 
         <Animated.FlatList
@@ -468,61 +491,83 @@ const CategoryItemsScreen = ({ route }) => {
 
       <FloatingCartButton />
       <Toast message={toastMessage} visible={toastVisible} />
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#FAF7EA',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#FAF7EA',
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    
-    ...appTheme.shadows.medium,
-    // height:Platform.OS="ios" && "15%"
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 10 : 50,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
   },
   headerTitle: {
+    flex: 1,
     fontSize: 20,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: appTheme.colors.white,
+    marginLeft: 12,
   },
   backButton: {
-    padding: 4,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#FAF7EA',
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: appTheme.colors.white,
-    margin: 16,
-    borderRadius: appTheme.borderRadius.md,
+    marginHorizontal: 16,
+    marginTop: 14,
+    marginBottom: 8,
+    borderRadius: 24,
     paddingHorizontal: 16,
-    ...appTheme.shadows.small,
+    height: 46,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 0, 0, 0.05)',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
   },
   searchIcon: {
-    marginRight: 8,
+    marginRight: 10,
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 12,
+    paddingVertical: 0,
+    height: '100%',
     color: appTheme.colors.dark,
-    fontSize: 16,
+    fontSize: 15,
   },
   listContainer: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 8,
     paddingBottom: 100,
   },
   emptyContainer: {
@@ -541,41 +586,49 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     backgroundColor: appTheme.colors.white,
-    padding: 16,
-    marginBottom: 12,
-    borderRadius: appTheme.borderRadius.lg,
-    ...appTheme.shadows.small,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    marginBottom: 11,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(205, 165, 65, 0.14)',
+    elevation: 2,
+    shadowColor: '#2D240C',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
   },
   itemDetails: {
     flex: 1,
-    marginRight: 16,
+    marginRight: 14,
   },
   itemHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 4,
+    flexWrap: 'wrap',
+    marginBottom: 3,
   },
   itemTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: appTheme.colors.dark,
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#1F2937',
     marginRight: 8,
   },
   derivedBadge: {
     backgroundColor: appTheme.colors.pastelPeach,
-    borderRadius: 4,
-    paddingHorizontal: 6,
+    borderRadius: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
   },
   derivedBadgeText: {
-    fontSize: 12,
+    fontSize: 11,
     color: appTheme.colors.secondary,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
   itemBrand: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
-    marginBottom: 4,
+    fontSize: 13,
+    color: '#6B7280',
+    marginBottom: 2,
   },
   itemIngredients: {
     fontSize: 12,
@@ -590,8 +643,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   itemAvailable: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
+    fontSize: 12.5,
+    color: '#6B7280',
   },
   itemPrice: {
     fontSize: 16,
@@ -608,64 +661,73 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   addButton: {
-    borderRadius: appTheme.borderRadius.md,
+    borderRadius: 20,
     overflow: 'hidden',
+    elevation: 2,
   },
   addButtonGradient: {
+    backgroundColor: appTheme.colors.secondary,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    height: 38,
+    borderRadius: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
   addButtonText: {
     color: appTheme.colors.white,
-    fontSize: 16,
-    fontWeight: '600',
-    marginLeft: 4,
+    fontSize: 14,
+    fontWeight: '700',
+    marginLeft: 6,
   },
   quantityWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.pastelGreen,
-    borderRadius: appTheme.borderRadius.md,
-    ...appTheme.shadows.small,
-    // borderRadius:6
+    backgroundColor: appTheme.colors.primary,
+    borderRadius: 20,
+    height: 38,
+    overflow: 'hidden',
+    elevation: 2,
   },
   quantityButton: {
-    backgroundColor: appTheme.colors.primary,
-    // padding: 8,
     width: 36,
-    height: 36,
+    height: '100%',
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius:6
   },
   quantityButtonText: {
     color: appTheme.colors.white,
-    fontSize: 20,
-    fontWeight: 'bold',
+    fontSize: 19,
+    fontWeight: '700',
+    lineHeight: 22,
   },
   quantityText: {
-    marginHorizontal: 12,
-    fontSize: 16,
-    color: appTheme.colors.dark,
-    fontWeight: '600',
+    minWidth: 26,
+    textAlign: 'center',
+    fontSize: 15,
+    color: appTheme.colors.white,
+    fontWeight: '700',
   },
   floatingCartContainer: {
     position: 'absolute',
-    bottom: 30,
+    bottom: 24,
     right: 20,
     zIndex: 999,
   },
   floatingCartButton: {
-    borderRadius: appTheme.borderRadius.lg,
+    borderRadius: 16,
     overflow: 'hidden',
-    ...appTheme.shadows.large,
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
   },
   floatingCartGradient: {
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+    width: 56,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cartContentContainer: {
     flexDirection: 'row',

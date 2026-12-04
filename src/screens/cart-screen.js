@@ -1,20 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { 
   View, 
   Text, 
   StyleSheet, 
   FlatList, 
   TouchableOpacity, 
-  Alert, 
   Image, 
   ActivityIndicator, 
   Animated, 
   SafeAreaView,
-  Platform
+  Platform,
+  StatusBar,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 // import { firestore } from '../firebase-config';
-import firestore from '@react-native-firebase/firestore';
+import firestore, { increment } from '@react-native-firebase/firestore';
 import { addItemToCart, removeItemFromCart, setCartData } from '../features/cart-slice';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import NetInfo from '@react-native-community/netinfo';
@@ -22,6 +22,14 @@ import appTheme from '../abTheme';
 import LinearGradient from 'react-native-linear-gradient';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import CartItem from './cartItem';
+import CustomDialog from '../components/CustomDialog';
+
+const stripUndefined = (obj) => {
+  if (!obj || typeof obj !== 'object') return obj;
+  return Object.fromEntries(
+    Object.entries(obj).filter(([, val]) => val !== undefined)
+  );
+};
 import { useNavigation } from '@react-navigation/native';
 
 const CartScreen = () => {
@@ -35,18 +43,38 @@ const CartScreen = () => {
   const [totalAmount, setTotalAmount] = useState(0);
   const [isOrderingEnabled, setIsOrderingEnabled] = useState(true);
   const [updatingItemId, setUpdatingItemId] = useState(null);
+  const [dialog, setDialog] = useState({ visible: false });
+  const latestCartRef = useRef(reduxItems || {});
+  const pendingDeltaRef = useRef({});
+  const flushingRef = useRef({});
 
   useEffect(() => {
+    latestCartRef.current = reduxItems || {};
+  }, [reduxItems]);
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+  const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
+
+  useEffect(() => {
+    if (!user?.id) return;
     const userCartRef = firestore().collection('userCart').doc(user.id);
     const cutoffTimeRef = firestore().collection('cutoffTime').doc('GCMLKWYcSCWKq0RvKrbB');
   
     const unsubscribeCart = userCartRef.onSnapshot(docSnapshot => {
       if (docSnapshot.exists) {
-        const cartData = docSnapshot.data();
-        const itemsArray = Object.values(cartData);
-        setCartItems(itemsArray);
-        calculateTotal(itemsArray);
-        dispatch({ type: 'SET_CART', payload: cartData });
+        const cartData = docSnapshot.data() || {};
+        // Avoid overwriting local UI while rapid taps are actively flushing
+        const isAnyFlushing = Object.values(flushingRef.current).some(Boolean);
+        if (!isAnyFlushing) {
+          const itemsArray = Object.values(cartData);
+          setCartItems(itemsArray);
+          calculateTotal(itemsArray);
+          dispatch(setCartData(cartData));
+        }
+      } else {
+        setCartItems([]);
+        calculateTotal([]);
+        dispatch(setCartData({}));
       }
     });
   
@@ -60,7 +88,7 @@ const CartScreen = () => {
       unsubscribeCart();
       unsubscribeCutoff();
     };
-  }, []);
+  }, [user?.id]);
   
 
   // Fixed calculateTotal function to handle number conversion
@@ -90,120 +118,184 @@ const CartScreen = () => {
     }
   };
 
-  const handleQuantityChange = async (item, action) => {
-    const currentQuantity = parseInt(reduxItems[item.id]?.quantity || 0, 10);
-    const availableQuantity = parseInt(item.availableQuantity || 0, 10);
-    const allowZeroOrder = 
-      item.allowZeroOrder === true || 
-      item.allowZeroOrder === 'true' || 
-      item.shelfLife === 'S';
-    let newQuantity = action === 'increase' ? currentQuantity + 1 : currentQuantity - 1;
+  const flushQuantityChange = async (itemKey, snapshotBeforeFlush) => {
+    if (flushingRef.current[itemKey]) return;
+    flushingRef.current[itemKey] = true;
 
-    if (!allowZeroOrder && newQuantity > availableQuantity) {
-      Alert.alert('Stock Limit', `Only ${availableQuantity} items available`);
-      return;
-    } else if (newQuantity < 0) {
-      newQuantity = 0;
-    }
-
-    setUpdatingItemId(item.id);
-    
     try {
-      const updatedItem = {
-        ...item,
-        quantity: newQuantity,
-        availableQuantity: availableQuantity - (newQuantity - currentQuantity)
-      };
+      while ((pendingDeltaRef.current[itemKey] || 0) !== 0) {
+        const deltaToCommit = pendingDeltaRef.current[itemKey];
+        pendingDeltaRef.current[itemKey] = 0;
 
-      const updatedCart = {
-        ...reduxItems,
-        [item.id]: updatedItem
-      };
+        const currentCart = latestCartRef.current || {};
+        const item = currentCart[itemKey];
+        if (!item) break;
 
-      // Update local state first
-      const updatedItems = Object.values(updatedCart);
-      setCartItems(updatedItems);
-      dispatch(addItemToCart(updatedItem));
+        const targetDocId = item.refId || item.id;
+        const batch = firestore().batch();
+        if (targetDocId) {
+          const itemRef = firestore()
+            .collection(item.collection || 'inventoryItems')
+            .doc(targetDocId);
+          batch.update(itemRef, {
+            availableQuantity: increment(-deltaToCommit),
+            soldQuantity: increment(deltaToCommit),
+          });
+        }
 
-      // Update Firestore
-      const batch = firestore().batch();
-      const itemRef = firestore().collection(item.collection || 'inventoryItems').doc(item.refId);
-      batch.update(itemRef, {
-        availableQuantity: firestore.FieldValue.increment(-(newQuantity - currentQuantity)),
-        soldQuantity: firestore.FieldValue.increment(newQuantity - currentQuantity)
-      });
+        const sanitizedCart = Object.fromEntries(
+          Object.entries(currentCart).map(([k, v]) => [k, stripUndefined(v)])
+        );
+        const userCartRef = firestore().collection('userCart').doc(user.id);
+        batch.set(userCartRef, sanitizedCart);
 
-      const userCartRef = firestore().collection('userCart').doc(user.id);
-      batch.set(userCartRef, updatedCart);
-
-      await batch.commit();
-
+        await batch.commit();
+      }
     } catch (error) {
-      console.error('Update error:', error);
-      Alert.alert('Error', 'Failed to update quantity. Please try again.');
-      // Revert local changes
-      const currentItems = Object.values(reduxItems);
-      setCartItems(currentItems);
+      console.error('Update error:', error?.code, error?.message, error);
+      // Fallback: still persist userCart so cart state stays consistent if stock doc differs
+      try {
+        const fallbackCart = Object.fromEntries(
+          Object.entries(latestCartRef.current || {}).map(([k, v]) => [k, stripUndefined(v)])
+        );
+        await firestore().collection('userCart').doc(user.id).set(fallbackCart);
+      } catch (cartError) {
+        console.error('Fallback cart save error:', cartError?.code, cartError?.message, cartError);
+        if (snapshotBeforeFlush) {
+          latestCartRef.current = snapshotBeforeFlush;
+          setCartItems(Object.values(snapshotBeforeFlush));
+          dispatch(setCartData(snapshotBeforeFlush));
+        }
+        showDialog({
+          type: 'error',
+          title: 'Could Not Update',
+          message: 'Please check your connection and try updating the quantity again.',
+        });
+      }
     } finally {
-      setUpdatingItemId(null);
+      flushingRef.current[itemKey] = false;
     }
   };
 
-  const removeFromCart = async (item) => {
-    Alert.alert(
-      'Remove Item',
-      `Remove ${item.title} from cart?`,
-      [
-        { 
-          text: 'Cancel',
-          style: 'cancel'
-        },
+  const handleQuantityChange = (item, action) => {
+    const itemKey = item.id ?? item.refId;
+    const currentCart = latestCartRef.current || {};
+    const liveItem = currentCart[itemKey] || item;
+    const currentQuantity = parseInt(liveItem?.quantity || 0, 10);
+    const parsedAvailable = Number(liveItem?.availableQuantity);
+    const availableQuantity = Number.isFinite(parsedAvailable) ? parsedAvailable : 0;
+    const allowZeroOrder =
+      liveItem.allowZeroOrder === true ||
+      liveItem.allowZeroOrder === 'true' ||
+      liveItem.shelfLife === 'S';
+
+    let newQuantity = action === 'increase' ? currentQuantity + 1 : currentQuantity - 1;
+    if (newQuantity < 1) {
+      newQuantity = 1;
+    }
+
+    const stepDelta = newQuantity - currentQuantity;
+    if (stepDelta === 0) return;
+
+    if (!allowZeroOrder && stepDelta > availableQuantity) {
+      showDialog({
+        type: 'warning',
+        icon: 'package-variant-closed-remove',
+        title: 'Stock Limit Reached',
+        message: availableQuantity > 0
+          ? `Only ${availableQuantity} more available in stock.`
+          : 'No more stock available for this item.',
+      });
+      return;
+    }
+
+    const snapshotBeforeUpdate = currentCart;
+    const updatedItem = stripUndefined({
+      ...liveItem,
+      id: itemKey,
+      quantity: newQuantity,
+      availableQuantity: availableQuantity - stepDelta,
+    });
+
+    const updatedCart = {
+      ...currentCart,
+      [itemKey]: updatedItem,
+    };
+
+    latestCartRef.current = updatedCart;
+    setCartItems(Object.values(updatedCart));
+    dispatch(addItemToCart(updatedItem));
+
+    pendingDeltaRef.current[itemKey] = (pendingDeltaRef.current[itemKey] || 0) + stepDelta;
+    flushQuantityChange(itemKey, snapshotBeforeUpdate);
+  };
+
+  const removeFromCart = (item) => {
+    const itemKey = item.id ?? item.refId;
+    showDialog({
+      type: 'danger',
+      icon: 'trash-can-outline',
+      title: 'Remove Item',
+      message: `Remove ${item.title} from your cart?`,
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
         {
           text: 'Remove',
           style: 'destructive',
           onPress: async () => {
             try {
-              setUpdatingItemId(item.id);
-              
-              // Create updated cart without the item
-              const updatedCart = { ...reduxItems };
-              delete updatedCart[item.id];
-              
-              // Update local state immediately
-              const updatedItems = Object.values(updatedCart);
-              setCartItems(updatedItems);
-              dispatch(removeItemFromCart(item.id));
-  
-              // Update Firestore in batch
+              setUpdatingItemId(itemKey);
+              pendingDeltaRef.current[itemKey] = 0;
+
+              const currentCart = latestCartRef.current || {};
+              const updatedCart = { ...currentCart };
+              delete updatedCart[itemKey];
+
+              latestCartRef.current = updatedCart;
+              setCartItems(Object.values(updatedCart));
+              dispatch(removeItemFromCart(itemKey));
+
               const batch = firestore().batch();
-              const itemRef = firestore()
-                .collection(item.collection || 'inventoryItems')
-                .doc(item.refId);
-  
-              batch.update(itemRef, {
-                availableQuantity: firestore.FieldValue.increment(item.quantity),
-                soldQuantity: firestore.FieldValue.increment(-item.quantity), // ✅ Decrease soldQuantity
-              });
-  
+              const targetDocId = item.refId || item.id;
+              if (targetDocId) {
+                const itemRef = firestore()
+                  .collection(item.collection || 'inventoryItems')
+                  .doc(targetDocId);
+                batch.update(itemRef, {
+                  availableQuantity: increment(item.quantity || 0),
+                  soldQuantity: increment(-(item.quantity || 0)),
+                });
+              }
+
+              const sanitizedCart = Object.fromEntries(
+                Object.entries(updatedCart).map(([k, v]) => [k, stripUndefined(v)])
+              );
               const userCartRef = firestore().collection('userCart').doc(user.id);
-              batch.set(userCartRef, updatedCart);
-  
+              batch.set(userCartRef, sanitizedCart);
+
               await batch.commit();
-  
             } catch (error) {
-              console.error('Remove error:', error);
-              Alert.alert('Error', 'Failed to remove item. Please try again.');
-              
-              // Revert local changes
-              const currentItems = Object.values(reduxItems);
-              setCartItems(currentItems);
+              console.error('Remove error:', error?.code, error?.message, error);
+              // Fallback: still remove from userCart even if inventory doc update failed
+              try {
+                const cleanCart = Object.fromEntries(
+                  Object.entries(latestCartRef.current || {}).map(([k, v]) => [k, stripUndefined(v)])
+                );
+                await firestore().collection('userCart').doc(user.id).set(cleanCart);
+              } catch (cartErr) {
+                showDialog({
+                  type: 'error',
+                  title: 'Remove Failed',
+                  message: 'Failed to remove item. Please try again.',
+                });
+              }
             } finally {
               setUpdatingItemId(null);
             }
           },
         },
-      ]
-    );
+      ],
+    });
   };
   
 
@@ -214,19 +306,33 @@ const CartScreen = () => {
     
     if (!isOrderingEnabled) {
       setPlaceOrderClicked(false);
-      Alert.alert('Ordering Disabled', 'Ordering is currently disabled. Please try again later.');
+      showDialog({
+        type: 'warning',
+        title: 'Ordering Disabled',
+        message: 'Ordering is currently disabled. Please try again later.',
+      });
       return;
     }
 
     if (!state.isConnected) {
       setPlaceOrderClicked(false);
-      Alert.alert('No Connection', 'Please check your internet connection.');
+      showDialog({
+        type: 'error',
+        icon: 'wifi-off',
+        title: 'No Connection',
+        message: 'Please check your internet connection.',
+      });
       return;
     }
 
     if (cartItems.length === 0) {
       setPlaceOrderClicked(false);
-      Alert.alert('Empty Cart', 'Please add items to your cart.');
+      showDialog({
+        type: 'info',
+        icon: 'cart-outline',
+        title: 'Empty Cart',
+        message: 'Please add items to your cart.',
+      });
       return;
     }
 
@@ -244,10 +350,10 @@ const CartScreen = () => {
         existingOrder = ordersSnapshot.docs[0];
       }
 
-      const orderItems = cartItems.map(item => ({
-        id: item.id,
-        refId: item.refId,
-        collection: item.collection,
+      const orderItems = cartItems.map(item => stripUndefined({
+        id: item.id ?? item.refId,
+        refId: item.refId || item.id,
+        collection: item.collection || 'inventoryItems',
         title: item.title,
         brand: item.brand || item.vendor,
         price: item.sellingPrice ?? item.price ?? 0,
@@ -273,9 +379,13 @@ const CartScreen = () => {
           updatedAt: new Date().toISOString(),
         });
 
-        Alert.alert('Success', 'Your order has been updated!');
+        showDialog({
+          type: 'success',
+          title: 'Order Updated',
+          message: 'Your order has been updated successfully!',
+        });
       } else {
-        const invoiceData = {
+        const invoiceData = stripUndefined({
           userId: user.id,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -290,49 +400,49 @@ const CartScreen = () => {
           tax: 0,
           totalPrice: totalAmount,
           // Optional metadata:
-          originalCart: cartItems, // Full cart snapshot if needed
+          originalCart: cartItems.map(stripUndefined), // Full cart snapshot if needed
           cutoffTimeEnabled: isOrderingEnabled // For audit
-        };
-        console.log(JSON.stringify(invoiceData),"its invioice data")
+        });
+        console.log(JSON.stringify(invoiceData), "its invioice data");
         await firestore().collection('invoices').add(invoiceData);
-        Alert.alert('Success', 'Your order has been placed!');
+        showDialog({
+          type: 'success',
+          title: 'Order Placed',
+          message: 'Your order has been placed successfully!',
+        });
       }
 
       // Clear cart after successful order
+      latestCartRef.current = {};
       dispatch(setCartData({}));
       await firestore().collection('userCart').doc(user.id).delete();
       setCartItems([]);
 
     } catch (error) {
-      console.error('Order error:', error);
-      Alert.alert('Error', 'Failed to place order. Please try again.');
+      console.error('Order error:', error?.code, error?.message, error);
+      showDialog({
+        type: 'error',
+        title: 'Order Failed',
+        message: 'Failed to place order. Please try again.',
+      });
     } finally {
       setPlaceOrderClicked(false);
     }
   };
 
   const renderItem = ({ item }) => {
-    const currentQuantity = parseInt(reduxItems[item.id]?.quantity || 0, 10);
-    const isUpdating = updatingItemId === item.id;
-
-    const handleRemove = () => {
-      Animated.timing(fadeAnim, {
-        toValue: 0,
-        duration: 300,
-        useNativeDriver: true,
-      }).start(() => {
-        removeFromCart(item);
-      });
-    };
+    const itemKey = item.id ?? item.refId;
+    const currentQuantity = parseInt((reduxItems || {})[itemKey]?.quantity ?? item.quantity ?? 0, 10);
+    const isUpdating = updatingItemId === itemKey;
 
     return (
       <CartItem
-      item={item}
-      currentQuantity={currentQuantity}
-      isUpdating={isUpdating}
-      onQuantityChange={handleQuantityChange}
-      onRemove={removeFromCart}
-    />
+        item={item}
+        currentQuantity={currentQuantity}
+        isUpdating={isUpdating}
+        onQuantityChange={handleQuantityChange}
+        onRemove={removeFromCart}
+      />
     );
   };
 
@@ -341,57 +451,59 @@ const CartScreen = () => {
       colors={[appTheme.colors.primary, appTheme.colors.secondary]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
-      
+      style={styles.headerGradient}
     >
-      <View style={{flexDirection:'row'}}>
-        <TouchableOpacity onPress={()=>navigation.goBack()} style={{paddingLeft:10,paddingTop:15}}>
-                {/* <Text style={{fontSize:20,paddingLeft:10}}>back</Text> */}
-                <MaterialIcons name="arrow-back" size={24} color="white" />
-                </TouchableOpacity>
-      <View style={styles.headerContainer}>
-      <Text style={styles.headerTitle}>Your Cart</Text>
-      <Text style={styles.itemCount}>{cartItems.length} {cartItems.length === 1 ? 'item' : 'items'}</Text>
-      </View>
+      <View style={styles.headerRow}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={styles.backButton}
+          activeOpacity={0.8}
+        >
+          <MaterialIcons name="arrow-back" size={20} color="white" />
+        </TouchableOpacity>
+        <View style={styles.headerContainer}>
+          <Text style={styles.headerTitle}>Your Cart</Text>
+          <Text style={styles.itemCount}>
+            {cartItems.length} {cartItems.length === 1 ? 'item' : 'items'}
+          </Text>
+        </View>
       </View>
     </LinearGradient>
   );
 
-  const CartFooter = () => (
-    <View style={styles.footerContainer}>
-      <View style={styles.totalContainer}>
-        {/* <Text style={styles.totalLabel}>Total Amount:</Text> */}
-        {/* <Text style={styles.totalAmount}>₹{totalAmount.toFixed(2)}</Text> */}
-      </View>
-      
-      {cartItems.length > 0 && (
+  const CartFooter = () =>
+    cartItems.length > 0 ? (
+      <View style={styles.footerContainer}>
         <TouchableOpacity
           style={styles.placeOrderButton}
           onPress={placeOrder}
-          disabled={placeOrderClicked}>
+          disabled={placeOrderClicked}
+          activeOpacity={0.85}
+        >
           <LinearGradient
             colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-            style={[styles.placeOrderGradient]}
+            style={styles.placeOrderGradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
           >
             {placeOrderClicked ? (
               <ActivityIndicator size="small" color={appTheme.colors.white} />
             ) : (
-              <Text style={styles.placeOrderButtonText}>Place Order</Text>
+              <Text style={styles.placeOrderButtonText}>PLACE ORDER</Text>
             )}
           </LinearGradient>
         </TouchableOpacity>
-      )}
-    </View>
-  );
+      </View>
+    ) : null;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <CartHeader />
       <FlatList
         data={cartItems}
         renderItem={renderItem}
-        keyExtractor={item => item.id}
+        keyExtractor={item => String(item.id ?? item.refId)}
         ListEmptyComponent={() => (
           <View style={styles.emptyCartContainer}>
             <Icon name="cart-off" size={48} color={appTheme.colors.dark + '50'} />
@@ -400,10 +512,19 @@ const CartScreen = () => {
           </View>
         )}
         contentContainerStyle={styles.listContainer}
-        extraData={cartItems} // Ensure re-render when cartItems changes
+        extraData={cartItems}
       />
       <CartFooter />
-    </SafeAreaView>
+      <CustomDialog
+        visible={dialog.visible}
+        type={dialog.type}
+        icon={dialog.icon}
+        title={dialog.title}
+        message={dialog.message}
+        buttons={dialog.buttons}
+        onClose={closeDialog}
+      />
+    </View>
   );
 };
 
@@ -411,173 +532,91 @@ const CartScreen = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#FAF7EA',
+  },
+  headerGradient: {
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 10 : 50,
+    paddingBottom: 16,
+    paddingHorizontal: 16,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  backButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   headerContainer: {
-    paddingVertical: 24,
-    paddingHorizontal: 20,
-    ...appTheme.shadows.medium,
+    marginLeft: 14,
   },
   headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 21,
+    fontWeight: '700',
     color: appTheme.colors.white,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   itemCount: {
-    fontSize: 16,
-    color: appTheme.colors.white + 'CC',
+    fontSize: 13.5,
+    color: 'rgba(255, 255, 255, 0.85)',
   },
   listContainer: {
     padding: 16,
     flexGrow: 1,
   },
-  itemContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: appTheme.colors.white,
-    borderRadius: appTheme.borderRadius.lg,
-    marginBottom: 12,
-    padding: 16,
-    ...appTheme.shadows.small,
-  },
-  itemDetails: {
-    flex: 1,
-    marginRight: 16,
-  },
-  itemHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  itemTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: appTheme.colors.dark,
-    marginRight: 8,
-  },
-  derivedBadge: {
-    backgroundColor: appTheme.colors.pastelPeach,
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  derivedBadgeText: {
-    fontSize: 12,
-    color: appTheme.colors.secondary,
-    fontWeight: 'bold',
-  },
-  itemBrand: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
-    marginBottom: 4,
-  },
-  itemPrice: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: appTheme.colors.primary,
-    marginBottom: 4,
-  },
-  itemStock: {
-    fontSize: 14,
-    color: appTheme.colors.dark + '80',
-  },
-  lowStock: {
-    color: appTheme.colors.accent,
-    fontWeight: 'bold',
-  },
-  rightContainer: {
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-  },
-  quantityControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: appTheme.colors.pastelGreen,
-    borderRadius: appTheme.borderRadius.md,
-    padding: 4,
-    ...appTheme.shadows.small,
-  },
-  quantityButton: {
-    backgroundColor: appTheme.colors.primary,
-    borderRadius: 6,
-    width: 28,
-    height: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  quantityButtonDisabled: {
-    backgroundColor: appTheme.colors.pastelPink,
-  },
-  quantityButtonText: {
-    fontSize: 18,
-    color: appTheme.colors.white,
-    fontWeight: '600',
-  },
-  quantityText: {
-    fontSize: 16,
-    fontWeight: '500',
-    marginHorizontal: 12,
-    color: appTheme.colors.dark,
-  },
-  removeButton: {
-    padding: 8,
-    marginTop: 8,
-  },
   footerContainer: {
     backgroundColor: appTheme.colors.white,
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: Platform.OS === 'android' ? 22 : 16,
     borderTopWidth: 1,
-    borderTopColor: appTheme.colors.pastelGreen,
-    ...appTheme.shadows.medium,
-  },
-  totalContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  totalLabel: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: appTheme.colors.dark,
-  },
-  totalAmount: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: appTheme.colors.primary,
+    borderTopColor: 'rgba(0, 0, 0, 0.06)',
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
   },
   placeOrderButton: {
-    borderRadius: appTheme.borderRadius.lg,
+    borderRadius: 24,
     overflow: 'hidden',
-    ...appTheme.shadows.small,
   },
   placeOrderGradient: {
-    // padding: 16,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 24,
   },
   placeOrderButtonText: {
     color: appTheme.colors.white,
-    fontSize: 18,
-    fontWeight: 'bold',
-    height:50,
-    padding: 12,
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.8,
   },
   emptyCartContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 48,
+    paddingVertical: 64,
   },
   emptyCartText: {
-    fontSize: 20,
-    fontWeight: 'bold',
+    fontSize: 19,
+    fontWeight: '700',
     color: appTheme.colors.dark,
-    marginBottom: 8,
+    marginTop: 12,
+    marginBottom: 6,
   },
   emptyCartSubtext: {
-    fontSize: 16,
+    fontSize: 14.5,
     color: appTheme.colors.dark + '80',
   },
 });

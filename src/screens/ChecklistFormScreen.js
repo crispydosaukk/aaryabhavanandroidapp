@@ -4,25 +4,26 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   TextInput,
   ActivityIndicator,
-  Alert,
   Animated,
   PermissionsAndroid,
   Platform,
+  StatusBar,
   Modal,
+  Image,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import appTheme from '../abTheme';
-import firestore from '@react-native-firebase/firestore';
+import firestore, { serverTimestamp } from '@react-native-firebase/firestore';
 import { useSelector } from 'react-redux';
 import moment from 'moment';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
-import { Image } from 'react-native';
+import CustomDialog from '../components/CustomDialog';
 
 const ChecklistFormScreen = () => {
   const navigation = useNavigation();
@@ -37,7 +38,11 @@ const ChecklistFormScreen = () => {
   const [showPicker, setShowPicker] = useState({ id: null, mode: 'date' });
   const [pickerValue, setPickerValue] = useState('');
   const [showSuccess, setShowSuccess] = useState(false);
+  const [dialog, setDialog] = useState({ visible: false });
   const successAnim = useRef(new Animated.Value(0)).current;
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+  const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
 
   useEffect(() => {
     const fetchChecklist = async () => {
@@ -81,7 +86,11 @@ const ChecklistFormScreen = () => {
         }
       } catch (error) {
         console.error('Failed to fetch checklist', error);
-        Alert.alert('Error', 'Failed to load checklist data.');
+        showDialog({
+          type: 'error',
+          title: 'Load Failed',
+          message: 'Failed to load checklist data.',
+        });
       } finally {
         setLoading(false);
       }
@@ -118,27 +127,38 @@ const ChecklistFormScreen = () => {
   };
 
   const handleImagePick = (questionId) => {
-    Alert.alert(
-      'Upload Image',
-      'Choose an option',
-      [
+    showDialog({
+      type: 'info',
+      icon: 'camera-plus-outline',
+      title: 'Upload Photo',
+      message: 'Choose how you would like to add this photo',
+      options: [
         {
           text: 'Take Photo',
+          subtitle: 'Capture a new photo with your camera',
+          icon: 'camera-outline',
+          bg: '#EAF3E6',
+          color: appTheme.colors.primary,
           onPress: async () => {
             if (Platform.OS === 'android') {
               try {
                 const granted = await PermissionsAndroid.request(
                   PermissionsAndroid.PERMISSIONS.CAMERA,
                   {
-                    title: "Camera Permission",
-                    message: "App needs access to your camera to take photos.",
-                    buttonNeutral: "Ask Me Later",
-                    buttonNegative: "Cancel",
-                    buttonPositive: "OK"
+                    title: 'Camera Permission',
+                    message: 'App needs access to your camera to take photos.',
+                    buttonNeutral: 'Ask Me Later',
+                    buttonNegative: 'Cancel',
+                    buttonPositive: 'OK',
                   }
                 );
                 if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-                  Alert.alert('Permission Denied', 'Camera permission is required to take photos.');
+                  showDialog({
+                    type: 'warning',
+                    icon: 'camera-off-outline',
+                    title: 'Permission Denied',
+                    message: 'Camera permission is required to take photos.',
+                  });
                   return;
                 }
               } catch (err) {
@@ -147,45 +167,74 @@ const ChecklistFormScreen = () => {
               }
             }
 
-            launchCamera({ mediaType: 'photo', includeBase64: true, maxWidth: 800, maxHeight: 800, quality: 0.6, saveToPhotos: false }, (response) => {
-              if (response.didCancel) return;
-              if (response.errorCode) {
-                Alert.alert('Camera Error', response.errorMessage || 'Unknown error occurred');
-                return;
+            launchCamera(
+              { mediaType: 'photo', includeBase64: true, maxWidth: 800, maxHeight: 800, quality: 0.6, saveToPhotos: false },
+              (response) => {
+                if (response.didCancel) return;
+                if (response.errorCode) {
+                  showDialog({
+                    type: 'error',
+                    title: 'Camera Error',
+                    message: response.errorMessage || 'Unknown error occurred',
+                  });
+                  return;
+                }
+                if (response.assets && response.assets.length > 0) {
+                  const base64Str = `data:${response.assets[0].type};base64,${response.assets[0].base64}`;
+                  handleAnswerChange(questionId, base64Str);
+                }
               }
-              if (response.assets && response.assets.length > 0) {
-                const base64Str = `data:${response.assets[0].type};base64,${response.assets[0].base64}`;
-                handleAnswerChange(questionId, base64Str);
-              }
-            });
-          }
+            );
+          },
         },
         {
           text: 'Choose from Gallery',
+          subtitle: 'Select an existing image from your device',
+          icon: 'image-multiple-outline',
+          bg: '#FFF2E3',
+          color: appTheme.colors.secondary,
           onPress: () => {
-            launchImageLibrary({ mediaType: 'photo', includeBase64: true, maxWidth: 800, maxHeight: 800, quality: 0.6 }, (response) => {
-              if (response.didCancel) return;
-              if (response.errorCode) {
-                Alert.alert('Gallery Error', response.errorMessage || 'Unknown error occurred');
-                return;
+            launchImageLibrary(
+              { mediaType: 'photo', includeBase64: true, maxWidth: 800, maxHeight: 800, quality: 0.6 },
+              (response) => {
+                if (response.didCancel) return;
+                if (response.errorCode) {
+                  showDialog({
+                    type: 'error',
+                    title: 'Gallery Error',
+                    message: response.errorMessage || 'Unknown error occurred',
+                  });
+                  return;
+                }
+                if (response.assets && response.assets.length > 0) {
+                  const base64Str = `data:${response.assets[0].type};base64,${response.assets[0].base64}`;
+                  handleAnswerChange(questionId, base64Str);
+                }
               }
-              if (response.assets && response.assets.length > 0) {
-                const base64Str = `data:${response.assets[0].type};base64,${response.assets[0].base64}`;
-                handleAnswerChange(questionId, base64Str);
-              }
-            });
-          }
+            );
+          },
         },
-        { text: 'Cancel', style: 'cancel' }
-      ]
-    );
+      ],
+      buttons: [{ text: 'Cancel', style: 'cancel' }],
+    });
   };
 
   const submitChecklist = async () => {
-    // Basic validation
-    const unanswered = questions.some(q => q.required !== false && !answers[q.id]);
-    if (unanswered) {
-      Alert.alert('Incomplete', 'Please answer all required questions before submitting.');
+    // Validate required questions (guard whitespace strings cleanly)
+    const missingIndex = questions.findIndex(q => {
+      if (q.required === false) return false;
+      const val = answers[q.id];
+      if (val === undefined || val === null) return true;
+      if (typeof val === 'string' && !val.trim()) return true;
+      return false;
+    });
+    if (missingIndex !== -1) {
+      showDialog({
+        type: 'warning',
+        icon: 'clipboard-alert-outline',
+        title: 'Incomplete Checklist',
+        message: `Please answer Q${missingIndex + 1} before submitting.`,
+      });
       return;
     }
 
@@ -196,17 +245,17 @@ const ChecklistFormScreen = () => {
         checklistTitle: title,
         submittedByEmail: user?.email || 'Unknown',
         submittedByName: user?.name || 'Unknown',
-        updatedAt: firestore.FieldValue.serverTimestamp(),
+        updatedAt: serverTimestamp(),
         answers: questions.map(q => ({
           questionId: q.id,
-          question: q.question,
-          type: q.type,
-          answer: answers[q.id]
+          question: q.question || '',
+          type: q.type || 'text',
+          answer: answers[q.id] ?? '',
         }))
       };
 
       if (!reportId) {
-        reportData.submittedAt = firestore.FieldValue.serverTimestamp();
+        reportData.submittedAt = serverTimestamp();
       }
 
       if (reportId) {
@@ -237,7 +286,11 @@ const ChecklistFormScreen = () => {
       }, 2000);
     } catch (error) {
       console.error('Failed to submit report', error);
-      Alert.alert('Error', 'Failed to submit checklist. Please try again.');
+      showDialog({
+        type: 'error',
+        title: 'Submission Failed',
+        message: 'Failed to submit checklist. Please try again.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -287,8 +340,9 @@ const ChecklistFormScreen = () => {
   );
 
   const renderQuestion = (q, index) => {
+    const isLast = index === questions.length - 1;
     return (
-      <View key={q.id} style={styles.questionCard}>
+      <View key={q.id} style={[styles.questionSection, isLast && styles.questionSectionLast]}>
         <View style={styles.questionHeader}>
           <View style={styles.questionBadge}>
             <Text style={styles.questionBadgeText}>Q{index + 1}</Text>
@@ -335,21 +389,44 @@ const ChecklistFormScreen = () => {
           </View>
         )}
 
-        {q.type === 'text' && (
+        {(q.type === 'text' || q.type === 'number' || !['multiple', 'image', 'date', 'time', 'yesno', 'boolean'].includes(q.type)) && (
           <TextInput
-            style={styles.textInput}
-            placeholder="Type your answer here..."
+            style={q.type === 'number' ? styles.numberInput : styles.textInput}
+            placeholder={q.type === 'number' ? 'Enter number...' : 'Type your answer here...'}
             placeholderTextColor={appTheme.colors.dark + '60'}
-            multiline={true}
-            numberOfLines={3}
-            value={answers[q.id] || ''}
+            multiline={q.type !== 'number'}
+            numberOfLines={q.type === 'number' ? 1 : 3}
+            keyboardType={q.type === 'number' ? 'numeric' : 'default'}
+            value={String(answers[q.id] ?? '')}
             onChangeText={(val) => handleAnswerChange(q.id, val)}
           />
         )}
 
+        {(q.type === 'yesno' || q.type === 'boolean') && (
+          <View style={styles.optionsContainer}>
+            {['Yes', 'No'].map((opt) => {
+              const isSelected = answers[q.id] === opt;
+              return (
+                <TouchableOpacity
+                  key={opt}
+                  style={[styles.optionRow, isSelected && styles.optionRowSelected]}
+                  onPress={() => handleMultipleSelect(q.id, opt)}
+                >
+                  <MaterialIcons
+                    name={isSelected ? 'check-circle' : 'radio-button-unchecked'}
+                    size={24}
+                    color={isSelected ? appTheme.colors.primary : appTheme.colors.dark + '50'}
+                  />
+                  <Text style={[styles.optionText, isSelected && styles.optionTextSelected]}>{opt}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
         {q.type === 'image' && (
           <TouchableOpacity style={styles.imageUploadBox} onPress={() => handleImagePick(q.id)}>
-            {answers[q.id] && answers[q.id].startsWith('data:image') ? (
+            {answers[q.id] && (String(answers[q.id]).startsWith('data:image') || String(answers[q.id]).startsWith('http')) ? (
               <>
                 <Image source={{ uri: answers[q.id] }} style={{ width: '100%', height: 150, borderRadius: 8, marginBottom: 8 }} resizeMode="cover" />
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -389,14 +466,16 @@ const ChecklistFormScreen = () => {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.centerContainer}>
+      <View style={styles.centerContainer}>
+        <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
         <ActivityIndicator size="large" color={appTheme.colors.primary} />
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <View style={{ flex: 1, position: 'relative' }}>
         <Header />
         {questions.length === 0 ? (
@@ -404,13 +483,24 @@ const ChecklistFormScreen = () => {
             <Text style={styles.noQuestionsText}>No questions configured for this checklist.</Text>
           </View>
         ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          {questions.map((q, i) => renderQuestion(q, i))}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.formCard}>
+            {questions.map((q, i) => renderQuestion(q, i))}
+          </View>
 
           <TouchableOpacity 
             style={styles.submitButton}
             onPress={submitChecklist}
             disabled={submitting}
+            activeOpacity={0.85}
           >
             <LinearGradient
               colors={[appTheme.colors.primary, appTheme.colors.secondary]}
@@ -422,13 +512,14 @@ const ChecklistFormScreen = () => {
                 <ActivityIndicator color="white" />
               ) : (
                 <>
-                  <MaterialIcons name="check-circle-outline" size={24} color="white" />
-                  <Text style={styles.submitButtonText}>Submit Checklist</Text>
+                  <MaterialIcons name="check-circle-outline" size={20} color="white" />
+                  <Text style={styles.submitButtonText}>SUBMIT CHECKLIST</Text>
                 </>
               )}
             </LinearGradient>
           </TouchableOpacity>
         </ScrollView>
+        </KeyboardAvoidingView>
       )}
         
         <Modal
@@ -470,28 +561,39 @@ const ChecklistFormScreen = () => {
         </Modal>
 
         <SuccessPopup />
+        <CustomDialog
+          visible={dialog.visible}
+          type={dialog.type}
+          icon={dialog.icon}
+          title={dialog.title}
+          message={dialog.message}
+          options={dialog.options}
+          buttons={dialog.buttons}
+          onClose={closeDialog}
+        />
       </View>
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#F5F6F1',
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.pastelCream,
+    backgroundColor: '#F5F6F1',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
-    paddingTop: 20,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
   },
   backButton: {
     padding: 4,
@@ -504,58 +606,68 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 42,
   },
-  questionCard: {
-    backgroundColor: 'white',
-    borderRadius: appTheme.borderRadius.lg,
-    padding: 16,
-    marginBottom: 16,
-    ...appTheme.shadows.small,
+  formCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#E6ECE0',
+  },
+  questionSection: {
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF1E9',
+  },
+  questionSectionLast: {
+    borderBottomWidth: 0,
   },
   questionHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 16,
+    marginBottom: 12,
   },
   questionBadge: {
-    backgroundColor: appTheme.colors.pastelPeach,
-    paddingHorizontal: 8,
+    backgroundColor: '#EAF3E6',
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 8,
-    marginRight: 12,
+    marginRight: 10,
     marginTop: 2,
   },
   questionBadgeText: {
     color: appTheme.colors.primary,
-    fontWeight: 'bold',
+    fontWeight: '800',
     fontSize: 12,
   },
   questionText: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 15.5,
+    fontWeight: '700',
     color: appTheme.colors.dark,
-    lineHeight: 24,
+    lineHeight: 22,
   },
   optionsContainer: {
-    marginTop: 8,
+    marginTop: 4,
   },
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 12,
-    borderRadius: 8,
+    borderRadius: 12,
     marginBottom: 8,
-    backgroundColor: '#f9f9f9',
+    backgroundColor: '#F8FAF5',
     borderWidth: 1,
-    borderColor: '#f0f0f0',
+    borderColor: '#E5EBDD',
   },
   optionRowSelected: {
-    backgroundColor: appTheme.colors.pastelPeach + '30',
-    borderColor: appTheme.colors.primary + '50',
+    backgroundColor: '#EDF6EA',
+    borderColor: appTheme.colors.primary,
   },
   optionText: {
     marginLeft: 12,
@@ -563,33 +675,46 @@ const styles = StyleSheet.create({
     color: appTheme.colors.dark,
   },
   optionTextSelected: {
-    fontWeight: '600',
+    fontWeight: '700',
     color: appTheme.colors.primary,
   },
   textInput: {
-    backgroundColor: '#f9f9f9',
+    backgroundColor: '#F8FAF5',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    padding: 12,
+    borderColor: '#DCE4D3',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 15,
     color: appTheme.colors.dark,
     textAlignVertical: 'top',
+    minHeight: 82,
+  },
+  numberInput: {
+    backgroundColor: '#F8FAF5',
+    borderWidth: 1,
+    borderColor: '#DCE4D3',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+    color: appTheme.colors.dark,
+    height: 48,
   },
   inputWithIconBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f9f9f9',
+    backgroundColor: '#F8FAF5',
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: '#DCE4D3',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 48,
   },
   iconTextInput: {
     flex: 1,
     fontSize: 15,
     color: appTheme.colors.dark,
-    paddingVertical: 12,
   },
   textInputSmall: {
     flex: 1,
@@ -599,36 +724,38 @@ const styles = StyleSheet.create({
     color: appTheme.colors.dark,
   },
   imageUploadBox: {
-    backgroundColor: '#f9f9f9',
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
+    backgroundColor: '#F6F9F2',
+    borderWidth: 1.5,
+    borderColor: '#C9D6BF',
     borderStyle: 'dashed',
-    borderRadius: 8,
-    padding: 24,
+    borderRadius: 14,
+    padding: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   imageUploadText: {
     marginTop: 8,
-    color: appTheme.colors.dark + '80',
+    color: appTheme.colors.primary,
+    fontWeight: '600',
     fontSize: 14,
   },
   submitButton: {
-    marginTop: 16,
-    borderRadius: appTheme.borderRadius.lg,
+    marginTop: 18,
+    borderRadius: 24,
     overflow: 'hidden',
-    ...appTheme.shadows.medium,
   },
   submitGradient: {
     flexDirection: 'row',
-    padding: 16,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 24,
   },
   submitButtonText: {
     color: 'white',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.8,
     marginLeft: 8,
   },
   noQuestionsText: {
@@ -649,11 +776,12 @@ const styles = StyleSheet.create({
   },
   successPopup: {
     backgroundColor: 'white',
-    borderRadius: 16,
-    padding: 32,
+    borderRadius: 18,
+    padding: 28,
     alignItems: 'center',
     width: '85%',
-    ...appTheme.shadows.large,
+    borderWidth: 1,
+    borderColor: '#E6ECE0',
   },
   successPopupTitle: {
     fontSize: 20,
@@ -680,7 +808,8 @@ const styles = StyleSheet.create({
     padding: 24,
     width: '100%',
     maxWidth: 340,
-    ...appTheme.shadows.large,
+    borderWidth: 1,
+    borderColor: '#E6ECE0',
   },
   modalDialogTitle: {
     fontSize: 18,

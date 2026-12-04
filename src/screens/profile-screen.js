@@ -1,15 +1,14 @@
-﻿import React, { useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ScrollView,
   Animated,
   Platform,
-  SafeAreaView,
   StatusBar,
+  Image,
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
@@ -19,318 +18,434 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import appTheme from '../abTheme';
+import CustomDialog from '../components/CustomDialog';
 
 const ProfileScreen = () => {
   const { user } = useSelector(state => state.user);
   const dispatch = useDispatch();
   const navigation = useNavigation();
-  
+  const [dialog, setDialog] = useState({ visible: false });
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+  const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
+
   // Animation values
   const scaleValue = useRef(new Animated.Value(1)).current;
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
-  const handleLogout = async () => {
+  const confirmLogout = async () => {
+    try {
+      Animated.timing(fadeAnim, { toValue: 0, duration: 300, useNativeDriver: true }).start();
+      dispatch({ type: 'CLEAR_USER' });
+      dispatch(setCartData({}));
+      await AsyncStorage.removeItem('user');
+      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+    } catch (error) {
+      console.error('Error during logout:', error);
+      showDialog({
+        type: 'error',
+        title: 'Logout Failed',
+        message: 'Failed to log out. Please try again.',
+      });
+    }
+  };
+
+  const handleLogout = () => {
     Animated.sequence([
       Animated.timing(scaleValue, { toValue: 0.95, duration: 100, useNativeDriver: true }),
       Animated.timing(scaleValue, { toValue: 1, duration: 100, useNativeDriver: true }),
     ]).start();
 
-    Alert.alert('Logout', 'Are you sure you want to log out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Logout',
-        onPress: async () => {
-          try {
-            Animated.timing(fadeAnim, { toValue: 0, duration: 300, useNativeDriver: true }).start();
-            dispatch({ type: 'CLEAR_USER' });
-            dispatch(setCartData({}));
-            await AsyncStorage.removeItem('user');
-            navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-          } catch (error) {
-            console.error('Error during logout:', error);
-            Alert.alert('Error', 'Failed to log out.');
-          }
-        },
-        style: 'destructive',
-      },
-    ]);
+    showDialog({
+      type: 'logout',
+      icon: 'logout',
+      title: 'Log Out',
+      message: 'Are you sure you want to log out of your account?',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Log Out', style: 'destructive', onPress: confirmLogout },
+      ],
+    });
   };
 
-  const InfoRow = ({ icon, label, value }) => (
-    <View style={styles.infoRow}>
-      <View style={styles.infoIconWrapper}>
-        <Icon name={icon} size={20} color={appTheme.colors.primary} />
-      </View>
-      <View style={styles.infoTextWrapper}>
+  const renderRestaurantTitle = () => {
+    const raw = (user?.restaurantName || 'Aarya Bhavan').trim();
+    const parts = raw.split(/\s+/);
+    if (parts.length > 1) {
+      const last = parts.pop();
+      return (
+        <Text style={styles.brandTitle}>
+          <Text style={styles.brandPrimary}>{parts.join(' ')} </Text>
+          <Text style={styles.brandSecondary}>{last}</Text>
+        </Text>
+      );
+    }
+    return <Text style={[styles.brandTitle, styles.brandPrimary]}>{raw}</Text>;
+  };
+
+  const initials =
+    user?.name
+      ?.split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map(n => n[0])
+      .join('')
+      .toUpperCase() || 'U';
+
+  const InfoRow = ({ icon, label, value, isLast }) => (
+    <View style={[styles.infoRow, isLast && { borderBottomWidth: 0 }]}>
+      <View style={styles.infoLeft}>
+        <View style={styles.infoIconWrapper}>
+          <Icon name={icon} size={18} color={appTheme.colors.primary} />
+        </View>
         <Text style={styles.infoLabel}>{label}</Text>
-        <Text style={styles.infoValue} numberOfLines={1}>{value || 'Not provided'}</Text>
       </View>
+      <Text style={styles.infoValue} numberOfLines={2}>
+        {value || 'Not provided'}
+      </Text>
     </View>
   );
 
   const ActionRow = ({ icon, title, subtitle, onPress, gradientColors, isLast }) => (
     <TouchableOpacity style={[styles.actionCard, isLast && { borderBottomWidth: 0 }]} onPress={onPress} activeOpacity={0.7}>
-      <LinearGradient colors={gradientColors} style={styles.actionIconWrapper} start={{x:0, y:0}} end={{x:1, y:1}}>
-        <MaterialIcons name={icon} size={24} color="white" />
+      <LinearGradient colors={gradientColors} style={styles.actionIconWrapper} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <MaterialIcons name={icon} size={22} color="white" />
       </LinearGradient>
       <View style={styles.actionTextWrapper}>
         <Text style={styles.actionTitle}>{title}</Text>
         {subtitle && <Text style={styles.actionSubtitle}>{subtitle}</Text>}
       </View>
-      <MaterialIcons name="chevron-right" size={24} color={appTheme.colors.dark + '40'} />
+      <MaterialIcons name="chevron-right" size={22} color="#8D9687" />
     </TouchableOpacity>
   );
 
-  const HeaderSection = () => (
-    <LinearGradient
-      colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.headerGradient}
-    >
-      <SafeAreaView>
-        <View style={styles.headerTop}>
-          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-            <MaterialIcons name="arrow-back" size={24} color="white" />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>My Profile</Text>
-          <View style={{ width: 40 }} />
-        </View>
-        
-        <View style={styles.headerProfile}>
-          <View style={styles.avatarWrapper}>
-            <Text style={styles.avatarText}>
-              {user?.name?.split(' ').map(n => n[0]).join('').toUpperCase() || 'U'}
-            </Text>
-          </View>
-          <Text style={styles.nameText}>{user?.name || 'User'}</Text>
-          <Text style={styles.roleText}>{user?.restaurantName || 'Restaurant User'}</Text>
-        </View>
-      </SafeAreaView>
-    </LinearGradient>
-  );
-
   return (
-    <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
-      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} bounces={false}>
-        <HeaderSection />
-
-        <View style={styles.mainContent}>
-          <Text style={styles.sectionTitle}>Personal Information</Text>
-          <View style={styles.infoContainer}>
-            <InfoRow icon="email" label="Email Address" value={user?.email} />
-            <View style={styles.divider} />
-            <InfoRow icon="phone" label="Phone Number" value={user?.phone} />
-            <View style={styles.divider} />
-            <InfoRow icon="map-marker" label="Location" value={user?.address} />
-          </View>
-
-          <Text style={styles.sectionTitle}>Operations</Text>
-          <View style={styles.actionsContainer}>
-            <ActionRow 
-              icon="restaurant" 
-              title="Kitchen Checklists" 
-              subtitle="Daily kitchen workflows"
-              gradientColors={['#FF9A9E', '#FECFEF']}
-              onPress={() => navigation.navigate('ChecklistSelectionScreen', { type: 'kitchen' })} 
-            />
-            <ActionRow 
-              icon="storefront" 
-              title="Restaurant Checklists" 
-              subtitle="Front-of-house operations"
-              gradientColors={['#a18cd1', '#fbc2eb']}
-              onPress={() => navigation.navigate('ChecklistSelectionScreen', { type: 'restaurant' })} 
-            />
-            <ActionRow 
-              icon="history" 
-              title="Checklist History" 
-              subtitle="View and edit past reports"
-              gradientColors={['#84fab0', '#8fd3f4']}
-              onPress={() => navigation.navigate('ChecklistHistoryScreen')} 
-              isLast
-            />
-          </View>
-
-          <Animated.View style={{ transform: [{ scale: scaleValue }], marginTop: 24, marginBottom: 20 }}>
-            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.8}>
-              <Icon name="logout" size={22} color={appTheme.colors.primary} />
-              <Text style={styles.logoutButtonText}>Log Out</Text>
+    <LinearGradient
+      colors={['#FDFCF3', '#FAF4D8']}
+      style={{ flex: 1 }}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+    >
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} bounces={false}>
+          {/* Top Navigation with Seamless Centered Logo */}
+          <View style={styles.topHeader}>
+            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} activeOpacity={0.75}>
+              <MaterialIcons name="arrow-back" size={20} color={appTheme.colors.primary} />
             </TouchableOpacity>
-          </Animated.View>
-        </View>
-      </ScrollView>
-    </Animated.View>
+            <Image
+              source={require('../assets/abLogo.png')}
+              style={styles.logo}
+              resizeMode="contain"
+            />
+            <View style={{ width: 38 }} />
+          </View>
+
+          <View style={styles.mainContent}>
+            {/* Profile Card */}
+            <View style={styles.profileCard}>
+              <LinearGradient
+                colors={[appTheme.colors.primary, appTheme.colors.secondary]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.avatarCircle}
+              >
+                <Text style={styles.avatarText}>{initials}</Text>
+              </LinearGradient>
+
+              {renderRestaurantTitle()}
+              {(() => {
+                const restName = (user?.restaurantName || 'Aarya Bhavan').trim().toLowerCase();
+                const personName = (user?.name || '').trim();
+                const hasDistinctName = Boolean(personName && personName.toLowerCase() !== restName);
+                return hasDistinctName ? (
+                  <Text style={styles.subPersonText}>{personName}</Text>
+                ) : null;
+              })()}
+              <Text style={styles.emailText}>{user?.email || 'No email available'}</Text>
+
+              <View style={styles.cardDivider} />
+
+              <InfoRow icon="phone-outline" label="Phone" value={user?.phone} />
+              <InfoRow icon="map-marker-outline" label="Location" value={user?.address} />
+              <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
+                <View style={styles.infoLeft}>
+                  <View style={styles.infoIconWrapper}>
+                    <Icon name="shield-check-outline" size={18} color={appTheme.colors.primary} />
+                  </View>
+                  <Text style={styles.infoLabel}>Account status</Text>
+                </View>
+                <View style={styles.activeBadge}>
+                  <View style={styles.activeDot} />
+                  <Text style={styles.activeBadgeText}>Active</Text>
+                </View>
+              </View>
+
+              <Animated.View style={{ transform: [{ scale: scaleValue }], width: '100%', marginTop: 16 }}>
+                <TouchableOpacity onPress={handleLogout} activeOpacity={0.85} style={styles.logoutWrapper}>
+                  <LinearGradient
+                    colors={[appTheme.colors.primary, appTheme.colors.secondary]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.logoutButton}
+                  >
+                    <Icon name="logout" size={19} color="#FFFFFF" />
+                    <Text style={styles.logoutButtonText}>LOG OUT</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
+
+            {/* Operations Card */}
+            <Text style={styles.sectionTitle}>Operations</Text>
+            <View style={styles.actionsContainer}>
+              <ActionRow
+                icon="restaurant"
+                title="Kitchen Checklists"
+                subtitle="Daily kitchen workflows"
+                gradientColors={['#366732', '#5A924E']}
+                onPress={() => navigation.navigate('ChecklistSelectionScreen', { type: 'kitchen' })}
+              />
+              <ActionRow
+                icon="storefront"
+                title="Restaurant Checklists"
+                subtitle="Front-of-house operations"
+                gradientColors={['#F68422', '#E06910']}
+                onPress={() => navigation.navigate('ChecklistSelectionScreen', { type: 'restaurant' })}
+              />
+              <ActionRow
+                icon="history"
+                title="Checklist History"
+                subtitle="View and edit past reports"
+                gradientColors={['#2E7D32', '#F68422']}
+                onPress={() => navigation.navigate('ChecklistHistoryScreen')}
+                isLast
+              />
+            </View>
+          </View>
+        </ScrollView>
+      </Animated.View>
+      <CustomDialog
+        visible={dialog.visible}
+        type={dialog.type}
+        icon={dialog.icon}
+        title={dialog.title}
+        message={dialog.message}
+        buttons={dialog.buttons}
+        onClose={closeDialog}
+      />
+    </LinearGradient>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: 36,
   },
-  headerGradient: {
-    paddingBottom: 32,
-    borderBottomLeftRadius: 36,
-    borderBottomRightRadius: 36,
-    ...appTheme.shadows.medium,
-  },
-  headerTop: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 12 : 12,
+    paddingHorizontal: 18,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 54,
+    paddingBottom: 14,
   },
   backButton: {
-    padding: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderRadius: 12,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: 'white',
-    letterSpacing: 0.5,
-  },
-  headerProfile: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.9)',
     alignItems: 'center',
-    marginTop: 20,
-  },
-  avatarWrapper: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: 'white',
     justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-    ...appTheme.shadows.large,
+    borderWidth: 1,
+    borderColor: '#E8E3CE',
   },
-  avatarText: {
-    color: appTheme.colors.primary,
-    fontSize: 36,
-    fontWeight: 'bold',
+  logo: {
+    width: 72,
+    height: 52,
   },
-  nameText: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: 'white',
+  brandTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    textAlign: 'center',
     marginBottom: 4,
   },
-  roleText: {
-    fontSize: 14,
-    color: 'rgba(255, 255, 255, 0.85)',
-    fontWeight: '500',
+  brandPrimary: {
+    color: appTheme.colors.primary,
+  },
+  brandSecondary: {
+    color: appTheme.colors.secondary,
   },
   mainContent: {
-    paddingHorizontal: 20,
-    paddingTop: 28,
+    paddingHorizontal: 18,
   },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: appTheme.colors.dark + '80',
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
-    marginBottom: 12,
-    marginLeft: 8,
-  },
-  infoContainer: {
-    backgroundColor: 'white',
+  profileCard: {
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
-    padding: 16,
-    marginBottom: 32,
-    ...appTheme.shadows.small,
-  },
-  infoRow: {
-    flexDirection: 'row',
+    paddingHorizontal: 18,
+    paddingTop: 22,
+    paddingBottom: 18,
+    marginBottom: 22,
     alignItems: 'center',
-    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#EAE4CE',
   },
-  infoIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: appTheme.colors.pastelCream,
+  avatarCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 16,
+    marginBottom: 12,
   },
-  infoTextWrapper: {
-    flex: 1,
+  avatarText: {
+    color: '#FFFFFF',
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  subPersonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#2A3427',
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  emailText: {
+    fontSize: 13.5,
+    color: '#6D7768',
+    textAlign: 'center',
+  },
+  cardDivider: {
+    width: '100%',
+    height: 1,
+    backgroundColor: '#F0ECE0',
+    marginTop: 16,
+    marginBottom: 6,
+  },
+  infoRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F4F1E8',
+  },
+  infoLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  infoIconWrapper: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#F3F7EE',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 10,
   },
   infoLabel: {
-    fontSize: 12,
-    color: appTheme.colors.dark + '60',
-    marginBottom: 4,
+    fontSize: 13.5,
+    color: '#6D7768',
     fontWeight: '500',
   },
   infoValue: {
-    fontSize: 15,
-    color: appTheme.colors.dark,
-    fontWeight: '600',
+    fontSize: 13.5,
+    color: '#1D261B',
+    fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
   },
-  divider: {
-    height: 1,
-    backgroundColor: '#F0F0F0',
-    marginVertical: 4,
-    marginLeft: 60,
+  activeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EAF4E6',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    gap: 5,
+  },
+  activeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: appTheme.colors.primary,
+  },
+  activeBadgeText: {
+    color: appTheme.colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  logoutWrapper: {
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  logoutButton: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 24,
+  },
+  logoutButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 15,
+    letterSpacing: 0.8,
+    marginLeft: 8,
+  },
+  sectionTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#6E7769',
+    textTransform: 'uppercase',
+    letterSpacing: 1.1,
+    marginBottom: 10,
+    marginLeft: 6,
   },
   actionsContainer: {
     backgroundColor: 'white',
-    borderRadius: 24,
-    padding: 16,
-    ...appTheme.shadows.small,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#EAE4CE',
   },
   actionCard: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F4F4F4',
+    borderBottomColor: '#F3F1E8',
   },
   actionIconWrapper: {
-    width: 50,
-    height: 50,
-    borderRadius: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 16,
+    marginRight: 14,
   },
   actionTextWrapper: {
     flex: 1,
   },
   actionTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '700',
-    color: appTheme.colors.dark,
-    marginBottom: 4,
+    color: '#1D261B',
+    marginBottom: 2,
   },
   actionSubtitle: {
-    fontSize: 13,
-    color: appTheme.colors.dark + '70',
+    fontSize: 12.5,
+    color: '#6D7768',
     fontWeight: '400',
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'white',
-    paddingVertical: 18,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: appTheme.colors.primary + '20',
-    ...appTheme.shadows.small,
-  },
-  logoutButtonText: {
-    color: appTheme.colors.primary,
-    fontWeight: '700',
-    fontSize: 16,
-    marginLeft: 8,
   },
 });
 

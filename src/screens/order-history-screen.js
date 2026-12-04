@@ -10,8 +10,8 @@ import {
   SafeAreaView,
   Image,
   Platform,
-  Alert,
-  Linking
+  Linking,
+  StatusBar,
 } from 'react-native';
 import firestore from '@react-native-firebase/firestore';
 import {useSelector} from 'react-redux';
@@ -29,6 +29,7 @@ import {
   RESULTS, 
   openSettings 
 } from 'react-native-permissions';
+import CustomDialog from '../components/CustomDialog';
 
 const OrderHistoryScreen = () => {
   const {user} = useSelector(state => state.user);
@@ -38,6 +39,10 @@ const OrderHistoryScreen = () => {
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState('newest');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [dialog, setDialog] = useState({ visible: false });
+
+  const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+  const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
 
   useEffect(() => {
     const unsubscribe = firestore()
@@ -118,14 +123,16 @@ const OrderHistoryScreen = () => {
         }
         
         if (result === RESULTS.BLOCKED) {
-          Alert.alert(
-            'Permission Required',
-            'This app needs storage permissions to save files. Please enable them in your device settings.',
-            [
+          showDialog({
+            type: 'warning',
+            icon: 'folder-lock-outline',
+            title: 'Permission Required',
+            message: 'This app needs storage permissions to save files. Please enable them in your device settings.',
+            buttons: [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Open Settings', onPress: () => openSettings() }
             ]
-          );
+          });
           return false;
         }
         
@@ -160,10 +167,20 @@ const OrderHistoryScreen = () => {
         // await Share.open(options);
         
         // As a fallback, just show an alert with the file location
-        Alert.alert('File Saved', `File saved to: ${filePath}`);
+        showDialog({
+          type: 'success',
+          icon: 'file-check-outline',
+          title: 'File Saved',
+          message: `File saved to: ${filePath}`,
+        });
       } else {
         // For Android, just show a notification
-        Alert.alert('Download Complete', `File saved to Downloads folder`);
+        showDialog({
+          type: 'success',
+          icon: 'file-download-outline',
+          title: 'Download Complete',
+          message: 'File saved to your Downloads folder.',
+        });
       }
     } catch (error) {
       console.error('Error sharing file:', error);
@@ -430,14 +447,16 @@ const generatePDF = async (order) => {
           }
         }
         
-        // Alert with a more specific message
-        Alert.alert(
-          'PDF Generated', 
-          `File saved to Downloads folder as "${fileName}.pdf"`,
-          [
-            { text: 'OK' },
-            { 
-              text: 'Open Downloads', 
+        // Dialog with a more specific message
+        showDialog({
+          type: 'success',
+          icon: 'file-pdf-box',
+          title: 'PDF Generated',
+          message: `File saved to Downloads folder as "${fileName}.pdf"`,
+          buttons: [
+            { text: 'OK', style: 'cancel' },
+            {
+              text: 'Open Downloads',
               onPress: () => {
                 // Opens Downloads folder on Android
                 if (Platform.OS === 'android') {
@@ -446,9 +465,13 @@ const generatePDF = async (order) => {
               }
             }
           ]
-        );
+        });
       } else {
-        Alert.alert('Error', 'Failed to verify the PDF file was created. Please check app permissions.');
+        showDialog({
+          type: 'error',
+          title: 'Verification Failed',
+          message: 'Failed to verify the PDF file was created. Please check app permissions.',
+        });
       }
     } else {
       // For iOS
@@ -458,7 +481,11 @@ const generatePDF = async (order) => {
     }
   } catch (error) {
     console.error('PDF generation error:', error);
-    Alert.alert('Error', 'Failed to generate PDF. Please try again.');
+    showDialog({
+      type: 'error',
+      title: 'PDF Error',
+      message: 'Failed to generate PDF. Please try again.',
+    });
   }
 };
   
@@ -485,7 +512,11 @@ const generatePDF = async (order) => {
       shareFile(filePath);
     } catch (e) {
       console.error('Excel generation error:', e);
-      Alert.alert('Error', 'Failed to generate Excel file. Please try again.');
+      showDialog({
+        type: 'error',
+        title: 'Excel Error',
+        message: 'Failed to generate Excel file. Please try again.',
+      });
     }
   };
 
@@ -582,15 +613,22 @@ const generatePDF = async (order) => {
   );
 
   const renderOrderDetails = () => (
-    <SafeAreaView style={styles.modalContainer}>
+    <View style={styles.modalContainer}>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={styles.modalHeader}>
         <Text style={styles.modalTitle}>Order Details</Text>
-        <TouchableOpacity onPress={() => setModalVisible(false)}>
-          <Icon name="close" size={24} color={appTheme.colors.dark} />
+        <TouchableOpacity
+          onPress={() => setModalVisible(false)}
+          style={styles.modalCloseBtn}
+          activeOpacity={0.7}>
+          <Icon name="close" size={20} color={appTheme.colors.dark} />
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.modalContent}>
+      <ScrollView
+        style={styles.modalContent}
+        contentContainerStyle={{paddingBottom: 40}}
+        showsVerticalScrollIndicator={false}>
         {/* Order Summary */}
         <View style={styles.detailSection}>
           <Text style={styles.sectionTitle}>Order Summary</Text>
@@ -611,7 +649,7 @@ const generatePDF = async (order) => {
             </View>
           </View>
           {selectedOrder.updatedAt && (
-            <View style={styles.detailRow}>
+            <View style={[styles.detailRow, styles.detailRowLast]}>
               <Text style={styles.detailLabel}>Last Updated:</Text>
               <Text style={styles.detailValue}>{formatDate(selectedOrder.updatedAt)} at {formatTime(selectedOrder.updatedAt)}</Text>
             </View>
@@ -654,23 +692,25 @@ const generatePDF = async (order) => {
         )}
         <View style={styles.detailSection}>
           <Text style={styles.sectionTitle}>Download Options</Text>
-          <View style={{flexDirection: 'row'}}>
+          <View style={{flexDirection: 'row', gap: 12}}>
             <TouchableOpacity
               style={styles.downloadButton}
-              onPress={() => generatePDF(selectedOrder)}
-            >
+              activeOpacity={0.85}
+              onPress={() => generatePDF(selectedOrder)}>
+              <Icon name="file-pdf-box" size={18} color="#FFFFFF" />
               <Text style={styles.downloadButtonText}>Download PDF</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.downloadButton, {marginLeft: 12}]}
-              onPress={() => generateExcel(selectedOrder)}
-            >
+              style={styles.downloadButton}
+              activeOpacity={0.85}
+              onPress={() => generateExcel(selectedOrder)}>
+              <Icon name="file-excel-box" size={18} color="#FFFFFF" />
               <Text style={styles.downloadButtonText}>Download Excel</Text>
             </TouchableOpacity>
           </View>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 
   if (loading) {
@@ -682,13 +722,15 @@ const generatePDF = async (order) => {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={styles.header}>
         <Text style={styles.headerTitle}>My Orders</Text>
         <View style={styles.sortContainer}>
           <TouchableOpacity
             style={[styles.sortButton, sortBy === 'newest' && styles.activeSortButton]}
             onPress={() => setSortBy('newest')}
+            activeOpacity={0.8}
           >
             <Text style={[styles.sortButtonText, sortBy === 'newest' && styles.activeSortButtonText]}>
               Newest
@@ -697,6 +739,7 @@ const generatePDF = async (order) => {
           <TouchableOpacity
             style={[styles.sortButton, sortBy === 'oldest' && styles.activeSortButton]}
             onPress={() => setSortBy('oldest')}
+            activeOpacity={0.8}
           >
             <Text style={[styles.sortButtonText, sortBy === 'oldest' && styles.activeSortButtonText]}>
               Oldest
@@ -705,7 +748,7 @@ const generatePDF = async (order) => {
         </View>
       </View>
 
-      <View>
+      <View style={styles.filterBarWrapper}>
         {renderStatusFilter()}
       </View>
 
@@ -731,66 +774,94 @@ const generatePDF = async (order) => {
         onRequestClose={() => setModalVisible(false)}
       >
         {selectedOrder && renderOrderDetails()}
+        <CustomDialog
+          visible={dialog.visible && modalVisible}
+          type={dialog.type}
+          icon={dialog.icon}
+          title={dialog.title}
+          message={dialog.message}
+          buttons={dialog.buttons}
+          onClose={closeDialog}
+        />
       </Modal>
-    </SafeAreaView>
+      <CustomDialog
+        visible={dialog.visible && !modalVisible}
+        type={dialog.type}
+        icon={dialog.icon}
+        title={dialog.title}
+        message={dialog.message}
+        buttons={dialog.buttons}
+        onClose={closeDialog}
+      />
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.white,
+    backgroundColor: '#F7F8F5',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: appTheme.colors.white,
+    backgroundColor: '#F7F8F5',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
+    backgroundColor: appTheme.colors.white,
+    paddingHorizontal: 18,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
+    paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: 'rgba(0, 0, 0, 0.05)',
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    fontSize: 24,
+    fontWeight: '700',
     color: appTheme.colors.primary,
   },
   sortContainer: {
     flexDirection: 'row',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#F1F3F0',
     borderRadius: 20,
-    padding: 2,
+    padding: 3,
   },
   sortButton: {
-    paddingHorizontal: 15,
+    paddingHorizontal: 14,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: 17,
   },
   activeSortButton: {
     backgroundColor: appTheme.colors.primary,
   },
   sortButtonText: {
-    fontSize: 14,
-    color: '#666666',
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#6B7280',
   },
   activeSortButtonText: {
     color: appTheme.colors.white,
   },
+  filterBarWrapper: {
+    backgroundColor: appTheme.colors.white,
+    paddingBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0, 0, 0, 0.04)',
+  },
   statusFilterContainer: {
-    paddingVertical: 12,
-    paddingHorizontal: 15,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   statusFilterButton: {
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-    borderWidth: 1,
+    height: 36,
+    justifyContent: 'center',
+    borderRadius: 18,
+    borderWidth: 1.2,
     marginRight: 10,
     backgroundColor: appTheme.colors.white,
   },
@@ -799,25 +870,29 @@ const styles = StyleSheet.create({
     borderColor: appTheme.colors.primary,
   },
   statusFilterText: {
-    fontSize: 14,
-    color: '#666666',
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#374151',
   },
   activeStatusFilterText: {
     color: appTheme.colors.white,
   },
   listContent: {
-    paddingHorizontal: 15,
-    paddingBottom: 20,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 105,
   },
   orderCard: {
     backgroundColor: appTheme.colors.white,
-    borderRadius: 12,
+    borderRadius: 18,
     padding: 16,
     marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 0, 0, 0.05)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
     elevation: 2,
   },
   orderHeader: {
@@ -828,17 +903,17 @@ const styles = StyleSheet.create({
   },
   orderId: {
     fontSize: 16,
-    fontWeight: '600',
-    color: appTheme.colors.dark,
+    fontWeight: '700',
+    color: '#1F2937',
   },
   statusBadge: {
     paddingHorizontal: 12,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 14,
   },
   statusBadgeText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     color: appTheme.colors.white,
   },
   orderMeta: {
@@ -852,8 +927,8 @@ const styles = StyleSheet.create({
   },
   metaText: {
     fontSize: 13,
-    color: '#666666',
-    marginLeft: 6,
+    color: '#6B7280',
+    marginLeft: 5,
   },
   orderFooter: {
     flexDirection: 'row',
@@ -861,9 +936,10 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   viewDetailsText: {
-    fontSize: 14,
+    fontSize: 13.5,
+    fontWeight: '600',
     color: appTheme.colors.primary,
-    marginRight: 4,
+    marginRight: 3,
   },
   emptyContainer: {
     flex: 1,
@@ -890,41 +966,58 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 20,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 18,
+    paddingBottom: 14,
+    paddingHorizontal: 20,
+    backgroundColor: appTheme.colors.white,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: '#ECEFE9',
   },
   modalTitle: {
     fontSize: 20,
-    fontWeight: 'bold',
+    fontWeight: '800',
     color: appTheme.colors.dark,
+  },
+  modalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F3F4F1',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalContent: {
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 18,
   },
   detailSection: {
-    marginBottom: 24,
+    marginBottom: 22,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
     color: appTheme.colors.dark,
-    marginBottom: 16,
+    marginBottom: 10,
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EFF1EC',
+  },
+  detailRowLast: {
+    borderBottomWidth: 0,
   },
   detailLabel: {
-    fontSize: 15,
-    color: '#666666',
+    fontSize: 14.5,
+    color: '#737B6E',
   },
   detailValue: {
-    fontSize: 15,
+    fontSize: 14.5,
     color: appTheme.colors.dark,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   itemRow: {
     flexDirection: 'row',
@@ -932,54 +1025,70 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    borderBottomColor: '#EFF1EC',
   },
   itemInfo: {
     flex: 1,
   },
   itemName: {
     fontSize: 15,
+    fontWeight: '600',
     color: appTheme.colors.dark,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   itemBrand: {
-    fontSize: 13,
-    color: '#666666',
+    fontSize: 12.5,
+    color: '#737B6E',
   },
   itemQuantity: {
     marginLeft: 10,
+    backgroundColor: '#F3F6F0',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
   },
   itemQtyText: {
-    fontSize: 15,
+    fontSize: 13.5,
     color: appTheme.colors.dark,
-    fontWeight: '500',
+    fontWeight: '700',
   },
   addressContainer: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginTop: 8,
+    marginTop: 6,
+    backgroundColor: '#F6F7F4',
+    padding: 12,
+    borderRadius: 12,
   },
   addressText: {
-    fontSize: 15,
+    fontSize: 14.5,
     color: appTheme.colors.dark,
     marginLeft: 10,
     flex: 1,
+    lineHeight: 20,
   },
   notesText: {
-    fontSize: 15,
+    fontSize: 14.5,
     color: appTheme.colors.dark,
-    lineHeight: 22,
+    lineHeight: 21,
+    backgroundColor: '#F6F7F4',
+    padding: 12,
+    borderRadius: 12,
   },
   downloadButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     backgroundColor: appTheme.colors.primary,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 8,
+    height: 46,
+    borderRadius: 23,
   },
   downloadButtonText: {
     color: '#fff',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });
 

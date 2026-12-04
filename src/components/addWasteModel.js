@@ -8,12 +8,13 @@ import {
     TextInput,
     TouchableOpacity,
     ScrollView,
-    Alert,
     Image,
     ActivityIndicator,
     Pressable,
-    PermissionsAndroid, Platform,
-    SafeAreaView
+    PermissionsAndroid,
+    Platform,
+    StatusBar,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
 import ImageResizer from 'react-native-image-resizer';
@@ -21,9 +22,14 @@ import Toast from 'react-native-toast-message';
 import SearchableDropdown from './searchableDropdown';
 import appTheme from '../abTheme';
 import Icon from 'react-native-vector-icons/MaterialIcons';
-import firestore from '@react-native-firebase/firestore';
+import firestore, { serverTimestamp } from '@react-native-firebase/firestore';
 import storage from '@react-native-firebase/storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { check, request, PERMISSIONS, RESULTS } from 'react-native-permissions';
+import CustomDialog from './CustomDialog';
+
+const WASTE_ITEMS_CACHE_KEY = 'waste_dropdown_items_cache_v1';
+let cachedWasteDropdownItems = null;
 
 const AddWasteModal = ({ visible, onClose, userId }) => {
     const [formData, setFormData] = useState({
@@ -40,6 +46,10 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
     const [items, setItems] = useState([]);
     const [loadingItems, setLoadingItems] = useState(false);
     const [showImagePicker, setShowImagePicker] = useState(false);
+    const [dialog, setDialog] = useState({ visible: false });
+
+    const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
+    const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
 
     const wasteReasons = [
         'Overproduction',
@@ -52,47 +62,99 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
     ];
 
     useEffect(() => {
+        fetchItems();
+    }, []);
+
+    useEffect(() => {
         if (visible) {
-            fetchItems();
             resetForm();
+            if (!cachedWasteDropdownItems || cachedWasteDropdownItems.length === 0) {
+                fetchItems();
+            }
         }
     }, [visible]);
 
     const fetchItems = async () => {
-        setLoadingItems(true);
+        if (cachedWasteDropdownItems && cachedWasteDropdownItems.length > 0) {
+            setItems(cachedWasteDropdownItems);
+            setLoadingItems(false);
+            return;
+        }
+
+        let hasWarmCache = false;
         try {
-            // Fetch from inventoryItems collection
-            const inventoryQuery = firestore().collection('inventoryItems');
-            const inventorySnapshot = await inventoryQuery.get();
-            const inventoryItems = inventorySnapshot.docs.map(doc => ({
-                id: doc.id,
-                title: doc.data().title,
-                units: doc.data().units,
-                sellingPrice: doc.data().sellingPrice,
-                type: 'inventory'
-            }));
+            const cachedJson = await AsyncStorage.getItem(WASTE_ITEMS_CACHE_KEY);
+            if (cachedJson) {
+                const parsed = JSON.parse(cachedJson);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    cachedWasteDropdownItems = parsed;
+                    setItems(parsed);
+                    hasWarmCache = true;
+                }
+            }
+        } catch (e) {
+            // Ignore cache read failures
+        }
 
-            // Fetch from ingredients collection
-            const ingredientsQuery = firestore().collection('ingredients');
-            const ingredientsSnapshot = await ingredientsQuery.get();
-            const ingredientItems = ingredientsSnapshot.docs.map(doc => ({
-                id: doc.id,
-                title: doc.data().title || doc.data().name,
-                units: doc.data().units,
-                sellingPrice: doc.data().sellingPrice || doc.data().price,
-                type: 'ingredient'
-            }));
+        if (!hasWarmCache) {
+            setLoadingItems(true);
+        }
 
-            // Combine and deduplicate
-            const allItems = [...inventoryItems, ...ingredientItems];
-            const uniqueItems = allItems.filter((item, index, self) =>
-                index === self.findIndex(i => i.title === item.title)
+        try {
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('Dropdown items fetch timed out')), 12000)
             );
 
+            // Fetch inventoryItems and ingredients in parallel (use cache-first if offline)
+            const [inventorySnapshot, ingredientsSnapshot] = await Promise.race([
+                Promise.all([
+                    firestore().collection('inventoryItems').get(),
+                    firestore().collection('ingredients').get(),
+                ]),
+                timeoutPromise,
+            ]);
+
+            const seenTitles = new Set();
+            const uniqueItems = [];
+
+            inventorySnapshot.docs.forEach(doc => {
+                const d = doc.data();
+                const title = d?.title;
+                if (title && !seenTitles.has(title)) {
+                    seenTitles.add(title);
+                    uniqueItems.push({
+                        id: doc.id,
+                        title,
+                        units: d.units || '',
+                        sellingPrice: d.sellingPrice ?? 0,
+                        type: 'inventory',
+                    });
+                }
+            });
+
+            ingredientsSnapshot.docs.forEach(doc => {
+                const d = doc.data();
+                const title = d?.title || d?.name;
+                if (title && !seenTitles.has(title)) {
+                    seenTitles.add(title);
+                    uniqueItems.push({
+                        id: doc.id,
+                        title,
+                        units: d.units || '',
+                        sellingPrice: d.sellingPrice ?? d.price ?? 0,
+                        type: 'ingredient',
+                    });
+                }
+            });
+
+            cachedWasteDropdownItems = uniqueItems;
             setItems(uniqueItems);
+            AsyncStorage.setItem(WASTE_ITEMS_CACHE_KEY, JSON.stringify(uniqueItems)).catch(() => {});
         } catch (error) {
             console.error('Error fetching items:', error);
-            showToast('error', 'Error', 'Failed to load items');
+            if (!hasWarmCache) {
+                showToast('error', 'Error', 'Failed to load items');
+            }
         } finally {
             setLoadingItems(false);
         }
@@ -150,7 +212,11 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
             if (response.didCancel) return;
             if (response.errorCode) {
                 console.log(response.errorMessage, "error in image picker");
-                Alert.alert('Error', `Image picker error: ${response.errorMessage}`);
+                showDialog({
+                    type: 'error',
+                    title: 'Image Picker Error',
+                    message: response.errorMessage || 'Could not select image.',
+                });
                 return;
             }
 
@@ -178,7 +244,12 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
                     if (granted === PermissionsAndroid.RESULTS.GRANTED) {
                         launchCamera(options, callback);
                     } else {
-                        Alert.alert('Permission Denied', 'Camera permission is required to take photos');
+                        showDialog({
+                            type: 'warning',
+                            icon: 'camera-off-outline',
+                            title: 'Permission Denied',
+                            message: 'Camera permission is required to take photos.',
+                        });
                     }
                 } else {
                     // For iOS
@@ -191,13 +262,22 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
                         if (result === RESULTS.GRANTED) {
                             launchCamera(options, callback);
                         } else {
-                            Alert.alert('Permission Denied', 'Camera permission is required to take photos');
+                            showDialog({
+                                type: 'warning',
+                                icon: 'camera-off-outline',
+                                title: 'Permission Denied',
+                                message: 'Camera permission is required to take photos.',
+                            });
                         }
                     }
                 }
             } catch (err) {
                 console.warn(err);
-                Alert.alert('Error', 'Failed to request camera permission');
+                showDialog({
+                    type: 'error',
+                    title: 'Permission Error',
+                    message: 'Failed to request camera permission.',
+                });
             }
         } else {
             launchImageLibrary(options, callback);
@@ -294,7 +374,7 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
                 reason: formData.reason,
                 estimatedValue: calculateEstimatedValue(),
                 imageUrl,
-                createdAt: firestore.FieldValue.serverTimestamp(),
+                createdAt: serverTimestamp(),
                 date: new Date().toISOString().split('T')[0],
             };
 
@@ -352,143 +432,165 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
             transparent={false}
             onRequestClose={onClose}
         >
-            <SafeAreaView style={styles.container}>
+            <View style={styles.container}>
+                <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
                 <View style={styles.header}>
-                    <Text style={styles.title}>Add Waste Item</Text>
-                    <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-                        <Icon name="close" size={24} color={appTheme.colors.dark} />
+                    <View>
+                        <Text style={styles.title}>Add Waste Item</Text>
+                        <Text style={styles.subtitle}>Record wasted stock and details</Text>
+                    </View>
+                    <TouchableOpacity onPress={onClose} style={styles.closeButton} activeOpacity={0.7}>
+                        <Icon name="close" size={20} color={appTheme.colors.dark} />
                     </TouchableOpacity>
                 </View>
 
+                <KeyboardAvoidingView
+                    style={{ flex: 1 }}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
                 <ScrollView
                     style={styles.form}
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
                 >
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Item Name *</Text>
-                        <SearchableDropdown
-                            items={items}
-                            onItemSelect={handleItemSelect}
-                            placeholder="Search or enter item name"
-                            loading={loadingItems}
-                            value={formData.itemName}
-                            onChangeText={(text) => setFormData(prev => ({ ...prev, itemName: text }))}
-                        />
-                    </View>
+                    <View style={styles.formCard}>
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Item Name *</Text>
+                            <SearchableDropdown
+                                items={items}
+                                onItemSelect={handleItemSelect}
+                                placeholder="Search or enter item name"
+                                loading={loadingItems}
+                                value={formData.itemName}
+                                onChangeText={(text) => setFormData(prev => ({ ...prev, itemName: text }))}
+                            />
+                        </View>
 
-                    <View style={styles.row}>
-                        <View style={[styles.section, { flex: 2 }]}>
-                            <Text style={styles.label}>Wasted Quantity *</Text>
+                        <View style={styles.row}>
+                            <View style={[styles.section, { flex: 2 }]}>
+                                <Text style={styles.label}>Wasted Quantity *</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="Enter quantity"
+                                    placeholderTextColor="#9AA295"
+                                    value={formData.wastedQuantity}
+                                    onChangeText={(text) => setFormData(prev => ({ ...prev, wastedQuantity: text.replace(/[^0-9.]/g, '') }))}
+                                    keyboardType="numeric"
+                                />
+                            </View>
+                            <View style={[styles.section, { flex: 1, marginLeft: appTheme.spacing.sm }]}>
+                                <Text style={styles.label}>Unit</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="kg, pcs..."
+                                    placeholderTextColor="#9AA295"
+                                    value={formData.unit}
+                                    onChangeText={(text) => setFormData(prev => ({ ...prev, unit: text }))}
+                                />
+                            </View>
+                        </View>
+
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Estimated Value (£)</Text>
                             <TextInput
                                 style={styles.input}
-                                placeholder="Enter quantity"
-                                value={formData.wastedQuantity}
-                                onChangeText={(text) => setFormData(prev => ({ ...prev, wastedQuantity: text.replace(/[^0-9.]/g, '') }))}
+                                placeholder="Estimated value"
+                                placeholderTextColor="#9AA295"
+                                value={formData.estimatedValue}
+                                onChangeText={(text) => setFormData(prev => ({ ...prev, estimatedValue: text.replace(/[^0-9.]/g, '') }))}
                                 keyboardType="numeric"
                             />
                         </View>
-                        <View style={[styles.section, { flex: 1, marginLeft: appTheme.spacing.sm }]}>
-                            <Text style={styles.label}>Unit</Text>
+
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Reason for Waste *</Text>
+                            <View style={styles.reasonWrap}>
+                                {wasteReasons.map((reason) => (
+                                    <TouchableOpacity
+                                        key={reason}
+                                        style={[
+                                            styles.reasonChip,
+                                            formData.reason === reason && styles.reasonChipActive
+                                        ]}
+                                        onPress={() => setFormData(prev => ({ ...prev, reason }))}
+                                    >
+                                        <Text style={[
+                                            styles.reasonChipText,
+                                            formData.reason === reason && styles.reasonChipTextActive
+                                        ]}>
+                                            {reason}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        </View>
+
+                        <View style={styles.section}>
+                            <Text style={styles.label}>Description</Text>
                             <TextInput
-                                style={styles.input}
-                                placeholder="kg, pcs, etc."
-                                value={formData.unit}
-                                onChangeText={(text) => setFormData(prev => ({ ...prev, unit: text }))}
+                                style={[styles.input, styles.textArea]}
+                                placeholder="Additional details about the waste"
+                                placeholderTextColor="#9AA295"
+                                value={formData.description}
+                                onChangeText={(text) => setFormData(prev => ({ ...prev, description: text }))}
+                                multiline
+                                numberOfLines={4}
                             />
                         </View>
-                    </View>
 
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Estimated Value (£)</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="Estimated value"
-                            value={formData.estimatedValue}
-                            onChangeText={(text) => setFormData(prev => ({ ...prev, estimatedValue: text.replace(/[^0-9.]/g, '') }))}
-                            keyboardType="numeric"
-                        />
-                    </View>
-
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Reason for Waste *</Text>
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            style={styles.reasonContainer}
-                            contentContainerStyle={styles.reasonContent}
-                        >
-                            {wasteReasons.map((reason) => (
-                                <TouchableOpacity
-                                    key={reason}
-                                    style={[
-                                        styles.reasonChip,
-                                        formData.reason === reason && styles.reasonChipActive
-                                    ]}
-                                    onPress={() => setFormData(prev => ({ ...prev, reason }))}
-                                >
-                                    <Text style={[
-                                        styles.reasonChipText,
-                                        formData.reason === reason && styles.reasonChipTextActive
-                                    ]}>
-                                        {reason}
-                                    </Text>
-                                </TouchableOpacity>
-                            ))}
-                        </ScrollView>
-                    </View>
-
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Description</Text>
-                        <TextInput
-                            style={[styles.input, styles.textArea]}
-                            placeholder="Additional details about the waste"
-                            value={formData.description}
-                            onChangeText={(text) => setFormData(prev => ({ ...prev, description: text }))}
-                            multiline
-                            numberOfLines={4}
-                        />
-                    </View>
-
-                    <View style={styles.section}>
-                        <Text style={styles.label}>Photo</Text>
-                        <TouchableOpacity
-                            style={styles.imageButton}
-                            onPress={handleImagePicker}
-                            activeOpacity={0.7}
-                        >
-                            {image ? (
-                                <Image
-                                    source={{ uri: image.uri }}
-                                    style={styles.selectedImage}
-                                    resizeMode="cover"
-                                />
-                            ) : (
-                                <View style={styles.imagePlaceholder}>
-                                    <Icon name="photo-camera" size={24} color={appTheme.colors.primary} />
-                                    <Text style={styles.imageButtonText}>Add Photo</Text>
-                                </View>
-                            )}
-                        </TouchableOpacity>
+                        <View style={[styles.section, { marginBottom: 0 }]}>
+                            <Text style={styles.label}>Photo</Text>
+                            <TouchableOpacity
+                                style={styles.imageButton}
+                                onPress={handleImagePicker}
+                                activeOpacity={0.7}
+                            >
+                                {image ? (
+                                    <Image
+                                        source={{ uri: image.uri }}
+                                        style={styles.selectedImage}
+                                        resizeMode="cover"
+                                    />
+                                ) : (
+                                    <View style={styles.imagePlaceholder}>
+                                        <View style={styles.photoIconBadge}>
+                                            <Icon name="photo-camera" size={24} color={appTheme.colors.primary} />
+                                        </View>
+                                        <Text style={styles.imageButtonText}>Add Photo</Text>
+                                    </View>
+                                )}
+                            </TouchableOpacity>
+                        </View>
                     </View>
 
                     <TouchableOpacity
                         style={[styles.submitButton, loading && styles.submitButtonDisabled]}
                         onPress={handleSubmit}
                         disabled={loading}
-                        activeOpacity={0.8}
+                        activeOpacity={0.85}
                     >
                         {loading ? (
                             <ActivityIndicator color={appTheme.colors.white} />
                         ) : (
-                            <Text style={styles.submitButtonText}>Add Waste Item</Text>
+                            <Text style={styles.submitButtonText}>ADD WASTE ITEM</Text>
                         )}
                     </TouchableOpacity>
                 </ScrollView>
+                </KeyboardAvoidingView>
 
                 {renderImagePicker()}
                 <Toast />
-            </SafeAreaView>
+                <CustomDialog
+                    visible={dialog.visible}
+                    type={dialog.type}
+                    icon={dialog.icon}
+                    title={dialog.title}
+                    message={dialog.message}
+                    buttons={dialog.buttons}
+                    onClose={closeDialog}
+                />
+            </View>
         </Modal>
     );
 };
@@ -496,152 +598,196 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: appTheme.colors.white,
+        backgroundColor: '#F5F6F1',
     },
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: appTheme.spacing.lg,
+        paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 18,
+        paddingBottom: 14,
+        paddingHorizontal: 20,
+        backgroundColor: appTheme.colors.white,
         borderBottomWidth: 1,
-        borderBottomColor: appTheme.colors.lightGray,
+        borderBottomColor: '#EAEDE6',
     },
     title: {
         fontSize: 20,
-        fontWeight: 'bold',
+        fontWeight: '800',
         color: appTheme.colors.dark,
     },
+    subtitle: {
+        fontSize: 12,
+        color: '#6C7567',
+        marginTop: 2,
+        fontWeight: '500',
+    },
     closeButton: {
-        padding: appTheme.spacing.xs,
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#F3F4F1',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     form: {
         flex: 1,
-        paddingHorizontal: appTheme.spacing.lg,
+        paddingHorizontal: 16,
     },
     scrollContent: {
-        paddingBottom: appTheme.spacing.xl,
+        paddingTop: 16,
+        paddingBottom: 42,
+    },
+    formCard: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 20,
+        paddingHorizontal: 16,
+        paddingVertical: 18,
+        borderWidth: 1,
+        borderColor: '#E6ECE0',
+        marginBottom: 16,
     },
     section: {
-        marginBottom: appTheme.spacing.lg,
+        marginBottom: 16,
     },
     row: {
         flexDirection: 'row',
         alignItems: 'flex-end',
     },
     label: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: appTheme.colors.dark,
-        marginBottom: appTheme.spacing.sm,
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#2A3327',
+        marginBottom: 7,
     },
     input: {
         borderWidth: 1,
-        borderColor: appTheme.colors.lightGray,
-        borderRadius: appTheme.borderRadius.md,
-        padding: appTheme.spacing.sm,
-        fontSize: 16,
-        backgroundColor: appTheme.colors.white,
+        borderColor: '#DCE4D3',
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        fontSize: 15,
+        backgroundColor: '#F8FAF5',
         color: appTheme.colors.dark,
+        minHeight: 48,
     },
     textArea: {
-        minHeight: 100,
+        minHeight: 90,
         textAlignVertical: 'top',
-        paddingVertical: appTheme.spacing.sm,
+        paddingVertical: 12,
     },
-    reasonContainer: {
-        flexGrow: 0,
-    },
-    reasonContent: {
-        paddingVertical: appTheme.spacing.xs,
+    reasonWrap: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
     },
     reasonChip: {
-        backgroundColor: appTheme.colors.lightBackground,
-        paddingHorizontal: appTheme.spacing.md,
-        paddingVertical: appTheme.spacing.sm,
-        borderRadius: appTheme.borderRadius.lg,
-        marginRight: appTheme.spacing.sm,
+        backgroundColor: '#F8FAF5',
+        borderWidth: 1,
+        borderColor: '#DCE4D3',
+        paddingHorizontal: 13,
+        paddingVertical: 8,
+        borderRadius: 18,
     },
     reasonChipActive: {
         backgroundColor: appTheme.colors.primary,
+        borderColor: appTheme.colors.primary,
     },
     reasonChipText: {
-        color: appTheme.colors.dark,
-        fontSize: 14,
+        color: '#2A3327',
+        fontSize: 13.5,
+        fontWeight: '600',
     },
     reasonChipTextActive: {
         color: appTheme.colors.white,
     },
     imageButton: {
-        borderWidth: 2,
-        borderColor: appTheme.colors.lightGray,
+        borderWidth: 1.5,
+        borderColor: '#C9D6BF',
         borderStyle: 'dashed',
-        borderRadius: appTheme.borderRadius.md,
-        height: 150,
+        borderRadius: 16,
+        height: 144,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: appTheme.colors.lightBackground,
+        backgroundColor: '#F3F6F0',
+        overflow: 'hidden',
     },
     imagePlaceholder: {
         alignItems: 'center',
         justifyContent: 'center',
     },
+    photoIconBadge: {
+        width: 46,
+        height: 46,
+        borderRadius: 23,
+        backgroundColor: '#E5EFE0',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
     imageButtonText: {
-        marginTop: appTheme.spacing.sm,
+        marginTop: 8,
         color: appTheme.colors.primary,
-        fontWeight: '600',
+        fontWeight: '700',
+        fontSize: 14,
     },
     selectedImage: {
         width: '100%',
         height: '100%',
-        borderRadius: appTheme.borderRadius.md,
+        borderRadius: 14,
     },
     submitButton: {
         backgroundColor: appTheme.colors.primary,
-        padding: appTheme.spacing.md,
-        borderRadius: appTheme.borderRadius.md,
+        height: 48,
+        borderRadius: 24,
+        justifyContent: 'center',
         alignItems: 'center',
-        marginTop: appTheme.spacing.xl,
+        marginTop: 10,
     },
     submitButtonDisabled: {
         opacity: 0.7,
     },
     submitButtonText: {
         color: appTheme.colors.white,
-        fontSize: 16,
-        fontWeight: '600',
+        fontSize: 15,
+        fontWeight: '800',
+        letterSpacing: 0.8,
     },
     imagePickerOverlay: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.5)',
+        backgroundColor: 'rgba(0,0,0,0.45)',
         justifyContent: 'center',
         alignItems: 'center',
     },
     imagePickerModal: {
         backgroundColor: appTheme.colors.white,
-        borderRadius: appTheme.borderRadius.lg,
-        padding: appTheme.spacing.lg,
-        width: '80%',
+        borderRadius: 20,
+        padding: 20,
+        width: '82%',
+        borderWidth: 1,
+        borderColor: '#E6ECE0',
     },
     imagePickerTitle: {
         fontSize: 18,
-        fontWeight: 'bold',
+        fontWeight: '700',
         textAlign: 'center',
-        marginBottom: appTheme.spacing.lg,
+        marginBottom: 16,
         color: appTheme.colors.dark,
     },
     imagePickerOption: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: appTheme.spacing.md,
-        borderRadius: appTheme.borderRadius.md,
-        marginBottom: appTheme.spacing.sm,
-        backgroundColor: appTheme.colors.lightBackground,
+        padding: 14,
+        borderRadius: 12,
+        marginBottom: 10,
+        backgroundColor: '#F3F6F0',
+        borderWidth: 1,
+        borderColor: '#E4ECDD',
     },
     imagePickerText: {
-        marginLeft: appTheme.spacing.md,
-        fontSize: 16,
+        marginLeft: 14,
+        fontSize: 15,
         color: appTheme.colors.dark,
-        fontWeight: '500',
+        fontWeight: '600',
     },
 });
 

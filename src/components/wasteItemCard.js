@@ -75,149 +75,199 @@ const WasteItemCard = ({ item, onPress }) => {
         }
       };
 
-    const getReasonColor = (reason) => {
+    const getReasonStyle = (reason) => {
         switch (reason) {
             case 'Overproduction':
-                return appTheme.colors.secondary;
+                return { color: '#C66912', bg: '#FFF4E6' };
             case 'Quality Issues':
-                return appTheme.colors.accent;
+                return { color: '#C53929', bg: '#FDECEC' };
             case 'Expiration':
-                return '#ff9800';
+                return { color: '#B4690E', bg: '#FFF7E0' };
             case 'Customer Cancellation':
-                return '#9c27b0';
+                return { color: '#7B3FA0', bg: '#F5ECFA' };
             case 'Storage Issues':
-                return '#607d8b';
+                return { color: '#455A64', bg: '#ECEFF1' };
             case 'Preparation Error':
-                return '#795548';
+                return { color: '#6D4C41', bg: '#F3ECE9' };
             default:
-                return appTheme.colors.primary;
+                return { color: appTheme.colors.primary, bg: '#ECF4E8' };
         }
     };
-    console.log(item, "ITEM ITESSS")
+
+    const reasonTheme = getReasonStyle(item.reason);
+    const typeLabel = item.itemType === 'inventory'
+        ? 'INV'
+        : item.itemType === 'ingredient'
+        ? 'ING'
+        : item.itemType
+        ? 'CUSTOM'
+        : null;
+
     return (
-        <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.7}>
-            <View style={styles.cardHeader}>
-                <View style={styles.itemInfo}>
-                    <Text style={styles.itemName}>{item.itemName}</Text>
-                    <View style={styles.quantityContainer}>
-                        <Package size={14} color={appTheme.colors.primary} />
+        <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.78}>
+            <View style={styles.topRow}>
+                {item.imageUrl ? (
+                    <Image source={{ uri: item.imageUrl }} style={styles.itemImage} />
+                ) : (
+                    <View style={styles.iconBox}>
+                        <Package size={20} color={appTheme.colors.primary} />
+                    </View>
+                )}
+
+                <View style={styles.middleCol}>
+                    <View style={styles.titleRow}>
+                        <Text style={styles.itemName} numberOfLines={1}>
+                            {item.itemName}
+                        </Text>
+                        {!!typeLabel && (
+                            <View style={styles.typePill}>
+                                <Text style={styles.typeText}>{typeLabel}</Text>
+                            </View>
+                        )}
+                    </View>
+
+                    <View style={styles.metaRow}>
                         <Text style={styles.quantity}>
                             {formatQuantity(item.wastedQuantity)} {item.unit || 'pcs'}
                         </Text>
+                        {!!item.reason && (
+                            <View style={[styles.reasonPill, { backgroundColor: reasonTheme.bg }]}>
+                                <AlertTriangle size={12} color={reasonTheme.color} />
+                                <Text style={[styles.reasonText, { color: reasonTheme.color }]} numberOfLines={1}>
+                                    {item.reason}
+                                </Text>
+                            </View>
+                        )}
                     </View>
                 </View>
 
-                {item.imageUrl && (
-                    <Image source={{ uri: item.imageUrl }} style={styles.itemImage} />
-                )}
-            </View>
-
-            <View style={styles.cardBody}>
-                <View style={styles.reasonContainer}>
-                    <AlertTriangle size={16} color={getReasonColor(item.reason)} />
-                    <Text style={[styles.reason, { color: getReasonColor(item.reason) }]}>
-                        {item.reason}
-                    </Text>
+                <View style={styles.valueCol}>
+                    <Text style={styles.valueAmount}>£{formatCurrency(item.estimatedValue)}</Text>
                 </View>
-
-                {item.description && (
-                    <Text style={styles.description} numberOfLines={2}>
-                        {item.description}
-                    </Text>
-                )}
             </View>
+
+            {!!item.description && (
+                <Text style={styles.description} numberOfLines={2}>
+                    {item.description}
+                </Text>
+            )}
 
             <View style={styles.cardFooter}>
                 <View style={styles.dateContainer}>
-                    <Calendar size={14} color={appTheme.colors.primary} />
+                    <Calendar size={13} color="#6D7768" />
                     <Text style={styles.date}>{formatDate(item.createdAt)}</Text>
                 </View>
-
-                {/* <View style={styles.valueContainer}>
-          <DollarSign size={14} color={appTheme.colors.accent} />
-          <Text style={styles.value}>₹{item.estimatedValue?.toFixed(2) || '0.00'}</Text>
-        </View> */}
-                <View style={styles.valueContainer}>
-                    <PoundSterling size={14} color={appTheme.colors.accent} />
-                    <Text style={styles.value}>{formatCurrency(item.estimatedValue)}</Text>
-                </View>
+                <Text style={styles.loggedLabel}>Recorded</Text>
             </View>
-
-            {item.itemType && (
-                <View style={styles.typeIndicator}>
-                    <Text style={styles.typeText}>
-                        {item.itemType === 'inventory' ? 'INV' :
-                            item.itemType === 'ingredient' ? 'ING' : 'CUSTOM'}
-                    </Text>
-                </View>
-            )}
         </TouchableOpacity>
     );
 };
 
 const styles = StyleSheet.create({
     card: {
-        backgroundColor: appTheme.colors.white,
-        borderRadius: appTheme.borderRadius.md,
-        marginHorizontal: appTheme.spacing.md,
-        marginVertical: appTheme.spacing.xs,
-        padding: appTheme.spacing.md,
-        ...appTheme.shadows.medium,
-        borderLeftWidth: 4,
-        borderLeftColor: appTheme.colors.primary,
-        position: 'relative',
+        backgroundColor: '#FFFFFF',
+        borderRadius: 18,
+        marginHorizontal: 16,
+        marginVertical: 6,
+        padding: 15,
+        borderWidth: 1,
+        borderColor: '#E7ECDF',
     },
-    cardHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: appTheme.spacing.sm,
-    },
-    itemInfo: {
-        flex: 1,
-        marginRight: appTheme.spacing.sm,
-    },
-    itemName: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: appTheme.colors.dark,
-        marginBottom: appTheme.spacing.xs,
-    },
-    quantityContainer: {
+    topRow: {
         flexDirection: 'row',
         alignItems: 'center',
-    },
-    quantity: {
-        fontSize: 14,
-        color: appTheme.colors.primary,
-        fontWeight: '600',
-        marginLeft: appTheme.spacing.xs,
     },
     itemImage: {
-        width: 60,
-        height: 60,
-        borderRadius: appTheme.borderRadius.md,
-        backgroundColor: appTheme.colors.pastelGreen,
+        width: 50,
+        height: 50,
+        borderRadius: 12,
+        backgroundColor: '#F2F4EE',
+        marginRight: 12,
     },
-    cardBody: {
-        marginBottom: appTheme.spacing.sm,
+    iconBox: {
+        width: 48,
+        height: 48,
+        borderRadius: 12,
+        backgroundColor: '#EFF5EB',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginRight: 12,
     },
-    reasonContainer: {
+    middleCol: {
+        flex: 1,
+        marginRight: 10,
+    },
+    titleRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: appTheme.spacing.xs,
+        marginBottom: 5,
     },
-    reason: {
-        fontSize: 14,
+    itemName: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#1D261B',
+        flexShrink: 1,
+        marginRight: 8,
+    },
+    typePill: {
+        backgroundColor: '#EEF5EA',
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        borderRadius: 6,
+    },
+    typeText: {
+        fontSize: 10.5,
+        fontWeight: '700',
+        color: appTheme.colors.primary,
+        letterSpacing: 0.3,
+    },
+    metaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 6,
+    },
+    quantity: {
+        fontSize: 13.5,
+        color: '#4F5C4B',
         fontWeight: '600',
-        marginLeft: appTheme.spacing.xs,
+    },
+    reasonPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 8,
+        gap: 4,
+    },
+    reasonText: {
+        fontSize: 11.5,
+        fontWeight: '700',
+    },
+    valueCol: {
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+    },
+    valueAmount: {
+        fontSize: 16,
+        fontWeight: '800',
+        color: '#C53929',
     },
     description: {
-        fontSize: 14,
-        color: '#666',
-        lineHeight: 20,
+        marginTop: 10,
+        fontSize: 13,
+        color: '#636E5E',
+        lineHeight: 18,
+        backgroundColor: '#F7F9F4',
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 10,
     },
     cardFooter: {
+        marginTop: 11,
+        paddingTop: 9,
+        borderTopWidth: 1,
+        borderTopColor: '#F0F3EB',
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -228,32 +278,14 @@ const styles = StyleSheet.create({
     },
     date: {
         fontSize: 12,
-        color: appTheme.colors.primary,
-        marginLeft: appTheme.spacing.xs,
+        color: '#6D7768',
+        marginLeft: 5,
+        fontWeight: '500',
     },
-    valueContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    value: {
-        fontSize: 14,
-        fontWeight: 'bold',
-        color: appTheme.colors.accent,
-        marginLeft: appTheme.spacing.xs,
-    },
-    typeIndicator: {
-        position: 'absolute',
-        top: appTheme.spacing.xs,
-        right: appTheme.spacing.xs,
-        backgroundColor: appTheme.colors.pastelGreen,
-        paddingHorizontal: appTheme.spacing.xs,
-        paddingVertical: 2,
-        borderRadius: 4,
-    },
-    typeText: {
-        fontSize: 10,
-        fontWeight: 'bold',
-        color: appTheme.colors.primary,
+    loggedLabel: {
+        fontSize: 11.5,
+        color: '#939D8E',
+        fontWeight: '600',
     },
 });
 
