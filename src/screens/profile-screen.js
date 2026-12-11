@@ -4,19 +4,20 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
   Animated,
   Platform,
   StatusBar,
   Image,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCartData } from '../features/cart-slice';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import LinearGradient from 'react-native-linear-gradient';
+import GradientBox from '../components/GradientBox';
 import appTheme from '../abTheme';
 import CustomDialog from '../components/CustomDialog';
 
@@ -24,6 +25,13 @@ const ProfileScreen = () => {
   const { user } = useSelector(state => state.user);
   const dispatch = useDispatch();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const scrollBottomPadding = Math.max(insets.bottom, 16) + 28;
   const [dialog, setDialog] = useState({ visible: false });
 
   const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
@@ -108,9 +116,9 @@ const ProfileScreen = () => {
 
   const ActionRow = ({ icon, title, subtitle, onPress, gradientColors, isLast }) => (
     <TouchableOpacity style={[styles.actionCard, isLast && { borderBottomWidth: 0 }]} onPress={onPress} activeOpacity={0.7}>
-      <LinearGradient colors={gradientColors} style={styles.actionIconWrapper} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+      <GradientBox colors={gradientColors} style={styles.actionIconWrapper} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
         <MaterialIcons name={icon} size={22} color="white" />
-      </LinearGradient>
+      </GradientBox>
       <View style={styles.actionTextWrapper}>
         <Text style={styles.actionTitle}>{title}</Text>
         {subtitle && <Text style={styles.actionSubtitle}>{subtitle}</Text>}
@@ -120,7 +128,7 @@ const ProfileScreen = () => {
   );
 
   return (
-    <LinearGradient
+    <GradientBox
       colors={['#FDFCF3', '#FAF4D8']}
       style={{ flex: 1 }}
       start={{ x: 0.5, y: 0 }}
@@ -128,10 +136,23 @@ const ProfileScreen = () => {
     >
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} bounces={false}>
+        <ScrollView
+          style={{ flex: 1 }}
+          showsVerticalScrollIndicator={true}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+          bounces={true}
+          alwaysBounceVertical={true}
+          scrollEnabled={true}
+          contentInsetAdjustmentBehavior="never"
+        >
           {/* Top Navigation with Seamless Centered Logo */}
-          <View style={styles.topHeader}>
-            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton} activeOpacity={0.75}>
+          <View style={[styles.topHeader, { paddingTop: headerTopPadding }]}>
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              style={styles.backButton}
+              activeOpacity={0.75}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
               <MaterialIcons name="arrow-back" size={20} color={appTheme.colors.primary} />
             </TouchableOpacity>
             <Image
@@ -145,14 +166,14 @@ const ProfileScreen = () => {
           <View style={styles.mainContent}>
             {/* Profile Card */}
             <View style={styles.profileCard}>
-              <LinearGradient
+              <GradientBox
                 colors={[appTheme.colors.primary, appTheme.colors.secondary]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.avatarCircle}
               >
                 <Text style={styles.avatarText}>{initials}</Text>
-              </LinearGradient>
+              </GradientBox>
 
               {renderRestaurantTitle()}
               {(() => {
@@ -184,7 +205,7 @@ const ProfileScreen = () => {
 
               <Animated.View style={{ transform: [{ scale: scaleValue }], width: '100%', marginTop: 16 }}>
                 <TouchableOpacity onPress={handleLogout} activeOpacity={0.85} style={styles.logoutWrapper}>
-                  <LinearGradient
+                  <GradientBox
                     colors={[appTheme.colors.primary, appTheme.colors.secondary]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
@@ -192,7 +213,7 @@ const ProfileScreen = () => {
                   >
                     <Icon name="logout" size={19} color="#FFFFFF" />
                     <Text style={styles.logoutButtonText}>LOG OUT</Text>
-                  </LinearGradient>
+                  </GradientBox>
                 </TouchableOpacity>
               </Animated.View>
             </View>
@@ -235,7 +256,7 @@ const ProfileScreen = () => {
         buttons={dialog.buttons}
         onClose={closeDialog}
       />
-    </LinearGradient>
+    </GradientBox>
   );
 };
 
@@ -251,7 +272,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 54,
     paddingBottom: 14,
   },
   backButton: {

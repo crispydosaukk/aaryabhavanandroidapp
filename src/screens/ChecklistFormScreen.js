@@ -4,7 +4,6 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
   TextInput,
   ActivityIndicator,
   Animated,
@@ -15,8 +14,10 @@ import {
   Image,
   KeyboardAvoidingView,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import LinearGradient from 'react-native-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import GradientBox from '../components/GradientBox';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import appTheme from '../abTheme';
 import firestore, { serverTimestamp } from '@react-native-firebase/firestore';
@@ -28,6 +29,13 @@ import CustomDialog from '../components/CustomDialog';
 const ChecklistFormScreen = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const scrollBottomPadding = Math.max(insets.bottom, 20) + 30;
   const { checklistId, title, reportId } = route.params || {};
   const { user } = useSelector(state => state.user);
 
@@ -45,59 +53,107 @@ const ChecklistFormScreen = () => {
   const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
 
   useEffect(() => {
+    let isCancelled = false;
+
+    const buildInitialAnswers = async (docData) => {
+      const initialAnswers = {};
+      docData.questions.forEach(q => {
+        let defaultVal = '';
+        const questionLower = (q.question || '').toLowerCase();
+
+        if (q.type === 'date' || questionLower === 'date' || questionLower === 'date*') {
+          defaultVal = moment().format('MM/DD/YYYY');
+        } else if (q.type === 'time' || questionLower === 'time' || questionLower === 'time*') {
+          defaultVal = moment().format('hh:mm A');
+        } else if (questionLower.includes('name of the branch') || questionLower.includes('branch name')) {
+          defaultVal = user?.restaurantName || user?.name || '';
+        }
+
+        initialAnswers[q.id] = defaultVal;
+      });
+
+      if (reportId) {
+        let reportSnap = null;
+        try {
+          reportSnap = await firestore().collection('checklist_reports').doc(reportId).get({ source: 'cache' });
+        } catch (e) {
+          reportSnap = null;
+        }
+        if (!reportSnap || !reportSnap.exists) {
+          reportSnap = await firestore().collection('checklist_reports').doc(reportId).get();
+        }
+        if (reportSnap && reportSnap.exists) {
+          const reportData = reportSnap.data();
+          if (reportData.answers) {
+            reportData.answers.forEach(a => {
+              initialAnswers[a.questionId] = a.answer;
+            });
+          }
+        }
+      }
+
+      return initialAnswers;
+    };
+
     const fetchChecklist = async () => {
+      let servedFromCache = false;
       try {
+        // Show cached checklist immediately if available
+        try {
+          const cachedDoc = await firestore().collection('checklists').doc(checklistId).get({ source: 'cache' });
+          if (!isCancelled && cachedDoc.exists) {
+            const cachedData = cachedDoc.data();
+            if (cachedData?.questions?.length > 0) {
+              setQuestions(cachedData.questions);
+              const cachedAnswers = await buildInitialAnswers(cachedData);
+              if (!isCancelled) {
+                setAnswers(cachedAnswers);
+                setLoading(false);
+                servedFromCache = true;
+              }
+            }
+          }
+        } catch (cacheErr) {
+          // Cache miss is expected on first open
+        }
+
         const docSnap = await firestore().collection('checklists').doc(checklistId).get();
+        if (isCancelled) return;
         if (docSnap.exists) {
           const data = docSnap.data();
           if (data.questions && data.questions.length > 0) {
-            setQuestions(data.questions);
-            // Initialize answers with auto-fetched values
-            const initialAnswers = {};
-            data.questions.forEach(q => {
-              let defaultVal = '';
-              const questionLower = (q.question || '').toLowerCase();
-              
-              if (q.type === 'date' || questionLower === 'date' || questionLower === 'date*') {
-                defaultVal = moment().format('MM/DD/YYYY');
-              } else if (q.type === 'time' || questionLower === 'time' || questionLower === 'time*') {
-                defaultVal = moment().format('hh:mm A');
-              } else if (questionLower.includes('name of the branch') || questionLower.includes('branch name')) {
-                defaultVal = user?.restaurantName || user?.name || '';
-              }
-              
-              initialAnswers[q.id] = defaultVal;
-            });
-
-            if (reportId) {
-              const reportSnap = await firestore().collection('checklist_reports').doc(reportId).get();
-              if (reportSnap.exists) {
-                const reportData = reportSnap.data();
-                if (reportData.answers) {
-                  reportData.answers.forEach(a => {
-                    initialAnswers[a.questionId] = a.answer;
-                  });
-                }
+            if (!servedFromCache) {
+              setQuestions(data.questions);
+              const initialAnswers = await buildInitialAnswers(data);
+              if (!isCancelled) {
+                setAnswers(initialAnswers);
               }
             }
-
-            setAnswers(initialAnswers);
           }
         }
       } catch (error) {
         console.error('Failed to fetch checklist', error);
-        showDialog({
-          type: 'error',
-          title: 'Load Failed',
-          message: 'Failed to load checklist data.',
-        });
+        if (!isCancelled && !servedFromCache) {
+          showDialog({
+            type: 'error',
+            title: 'Load Failed',
+            message: 'Failed to load checklist data.',
+          });
+        }
       } finally {
-        setLoading(false);
+        if (!isCancelled) {
+          setLoading(false);
+        }
       }
     };
     if (checklistId) {
       fetchChecklist();
+    } else {
+      setLoading(false);
     }
+    return () => {
+      isCancelled = true;
+    };
   }, [checklistId, reportId]);
 
   const handleAnswerChange = (questionId, value) => {
@@ -324,19 +380,23 @@ const ChecklistFormScreen = () => {
   );
 
   const Header = () => (
-    <LinearGradient
+    <GradientBox
       colors={[appTheme.colors.primary, appTheme.colors.secondary]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
+      style={[styles.header, { paddingTop: headerTopPadding }]}
     >
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <MaterialIcons name="arrow-back" size={24} color="white" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
-        <View style={{ width: 24 }} />
-      </View>
-    </LinearGradient>
+      <TouchableOpacity
+        onPress={() => navigation.goBack()}
+        style={styles.backButton}
+        activeOpacity={0.8}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      >
+        <MaterialIcons name="arrow-back" size={24} color="white" />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>{title || 'Checklist'}</Text>
+      <View style={{ width: 32 }} />
+    </GradientBox>
   );
 
   const renderQuestion = (q, index) => {
@@ -466,9 +526,12 @@ const ChecklistFormScreen = () => {
 
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-        <ActivityIndicator size="large" color={appTheme.colors.primary} />
+      <View style={styles.container}>
+        <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
+        <Header />
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color={appTheme.colors.primary} />
+        </View>
       </View>
     );
   }
@@ -488,9 +551,14 @@ const ChecklistFormScreen = () => {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
+          style={styles.scrollView}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+          showsVerticalScrollIndicator={true}
+          bounces={true}
+          alwaysBounceVertical={true}
+          scrollEnabled={true}
           keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="never"
         >
           <View style={styles.formCard}>
             {questions.map((q, i) => renderQuestion(q, i))}
@@ -502,7 +570,7 @@ const ChecklistFormScreen = () => {
             disabled={submitting}
             activeOpacity={0.85}
           >
-            <LinearGradient
+            <GradientBox
               colors={[appTheme.colors.primary, appTheme.colors.secondary]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
@@ -516,7 +584,7 @@ const ChecklistFormScreen = () => {
                   <Text style={styles.submitButtonText}>SUBMIT CHECKLIST</Text>
                 </>
               )}
-            </LinearGradient>
+            </GradientBox>
           </TouchableOpacity>
         </ScrollView>
         </KeyboardAvoidingView>
@@ -593,7 +661,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 16,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
+    zIndex: 2,
+  },
+  scrollView: {
+    flex: 1,
   },
   backButton: {
     padding: 4,
@@ -874,4 +945,3 @@ const styles = StyleSheet.create({
 });
 
 export default ChecklistFormScreen;
-

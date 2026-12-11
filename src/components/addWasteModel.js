@@ -7,7 +7,6 @@ import {
     StyleSheet,
     TextInput,
     TouchableOpacity,
-    ScrollView,
     Image,
     ActivityIndicator,
     Pressable,
@@ -15,6 +14,7 @@ import {
     Platform,
     StatusBar,
     KeyboardAvoidingView,
+    ScrollView,
 } from 'react-native';
 import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
 import ImageResizer from 'react-native-image-resizer';
@@ -26,12 +26,14 @@ import firestore, { serverTimestamp } from '@react-native-firebase/firestore';
 import storage from '@react-native-firebase/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { check, request, PERMISSIONS, RESULTS } from 'react-native-permissions';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CustomDialog from './CustomDialog';
 
 const WASTE_ITEMS_CACHE_KEY = 'waste_dropdown_items_cache_v1';
 let cachedWasteDropdownItems = null;
 
 const AddWasteModal = ({ visible, onClose, userId }) => {
+    const insets = useSafeAreaInsets();
     const [formData, setFormData] = useState({
         itemName: '',
         selectedItem: null,
@@ -47,6 +49,7 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
     const [loadingItems, setLoadingItems] = useState(false);
     const [showImagePicker, setShowImagePicker] = useState(false);
     const [dialog, setDialog] = useState({ visible: false });
+    const [modalLayoutTick, setModalLayoutTick] = useState(0);
 
     const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
     const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
@@ -62,14 +65,12 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
     ];
 
     useEffect(() => {
-        fetchItems();
-    }, []);
-
-    useEffect(() => {
         if (visible) {
             resetForm();
             if (!cachedWasteDropdownItems || cachedWasteDropdownItems.length === 0) {
                 fetchItems();
+            } else {
+                setItems(cachedWasteDropdownItems);
             }
         }
     }, [visible]);
@@ -425,35 +426,67 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
         </Modal>
     );
 
+    const headerTopPadding =
+        Math.max(
+            insets.top,
+            Platform.OS === 'android'
+                ? StatusBar.currentHeight || 28
+                : 48,
+        ) + 10;
+    const formBottomPadding = Math.max(insets.bottom, 24) + 32;
+
+    if (!visible) {
+        return null;
+    }
+
+    const FormContainer = Platform.OS === 'ios' ? KeyboardAvoidingView : View;
+    const formContainerProps =
+        Platform.OS === 'ios'
+            ? { style: { flex: 1, minHeight: 0 }, behavior: 'padding' }
+            : { style: { flex: 1, minHeight: 0 } };
+
     return (
         <Modal
             visible={visible}
             animationType="slide"
             transparent={false}
+            statusBarTranslucent={true}
+            onShow={() => setModalLayoutTick(t => t + 1)}
             onRequestClose={onClose}
         >
             <View style={styles.container}>
                 <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-                <View style={styles.header}>
-                    <View>
+                <View style={[styles.header, { paddingTop: headerTopPadding }]}>
+                    <View style={styles.headerTextWrap}>
                         <Text style={styles.title}>Add Waste Item</Text>
                         <Text style={styles.subtitle}>Record wasted stock and details</Text>
                     </View>
-                    <TouchableOpacity onPress={onClose} style={styles.closeButton} activeOpacity={0.7}>
+                    <TouchableOpacity
+                        onPress={onClose}
+                        style={styles.closeButton}
+                        activeOpacity={0.7}
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    >
                         <Icon name="close" size={20} color={appTheme.colors.dark} />
                     </TouchableOpacity>
                 </View>
 
-                <KeyboardAvoidingView
-                    style={{ flex: 1 }}
-                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                >
-                <ScrollView
-                    style={styles.form}
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={styles.scrollContent}
-                    keyboardShouldPersistTaps="handled"
-                >
+                <FormContainer {...formContainerProps}>
+                    <ScrollView
+                        style={styles.form}
+                        showsVerticalScrollIndicator={true}
+                        contentContainerStyle={[
+                            styles.scrollContent,
+                            { paddingBottom: formBottomPadding + (modalLayoutTick > 0 ? 1 : 0) },
+                        ]}
+                        keyboardShouldPersistTaps="handled"
+                        keyboardDismissMode="on-drag"
+                        overScrollMode="always"
+                        bounces={true}
+                        alwaysBounceVertical={true}
+                        scrollEnabled={true}
+                        contentInsetAdjustmentBehavior="never"
+                    >
                     <View style={styles.formCard}>
                         <View style={styles.section}>
                             <Text style={styles.label}>Item Name *</Text>
@@ -576,8 +609,8 @@ const AddWasteModal = ({ visible, onClose, userId }) => {
                             <Text style={styles.submitButtonText}>ADD WASTE ITEM</Text>
                         )}
                     </TouchableOpacity>
-                </ScrollView>
-                </KeyboardAvoidingView>
+                        </ScrollView>
+                    </FormContainer>
 
                 {renderImagePicker()}
                 <Toast />
@@ -604,12 +637,16 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 18,
         paddingBottom: 14,
         paddingHorizontal: 20,
         backgroundColor: appTheme.colors.white,
         borderBottomWidth: 1,
         borderBottomColor: '#EAEDE6',
+        zIndex: 2,
+    },
+    headerTextWrap: {
+        flex: 1,
+        marginRight: 12,
     },
     title: {
         fontSize: 20,
@@ -632,9 +669,9 @@ const styles = StyleSheet.create({
     },
     form: {
         flex: 1,
-        paddingHorizontal: 16,
     },
     scrollContent: {
+        paddingHorizontal: 16,
         paddingTop: 16,
         paddingBottom: 42,
     },

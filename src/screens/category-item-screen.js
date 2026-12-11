@@ -2,46 +2,50 @@ import React, { useEffect, useState, useRef, useCallback, memo } from 'react';
 import {
   View,
   Text,
-  FlatList,
   TouchableOpacity,
   TextInput,
-  SafeAreaView,
   ActivityIndicator,
-  Animated,
   Platform,
   StyleSheet,
   StatusBar,
 } from 'react-native';
+import { FlatList } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // import { firestore } from '../firebase-config';
-import firestore, { increment } from '@react-native-firebase/firestore';
+import firestore from '@react-native-firebase/firestore';
 import { useDispatch, useSelector } from 'react-redux';
 import { addItemToCart, removeItemFromCart } from '../features/cart-slice';
+import {
+  beginCartSync,
+  endCartSync,
+  isCartSyncInFlight,
+  markLocalCartNonEmpty,
+  clearLocalCartNonEmpty,
+  waitForCartSync,
+} from '../features/cartSyncState';
 import Toast from '../components/toast';
 import appTheme from '../abTheme';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Icon2 from 'react-native-vector-icons/MaterialIcons';
-import LinearGradient from 'react-native-linear-gradient';
+import GradientBox from '../components/GradientBox';
 
 const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
   const currentQuantity = cartItem?.quantity || 0;
   const isDerived = item.itemType === 'derived';
-  const price = item.sellingPrice || item.price || 0;
-  const [expanded, setExpanded] = useState(false);
-  const [loadingItemId, setLoadingItemId] = useState(null);
-  const [isAddLoading, setIsAddLoading] = useState(false);
   const isShortShelfLife = 
     item.allowZeroOrder === true || 
     item.allowZeroOrder === 'true' || 
     item.shelfLife === 'S' || 
     item.hideStockInMobile === true || 
     item.hideAvailability === true;
-
-  const isItemLoading = loadingItemId === item.id;
-
-  const toggleExpand = () => {
-    setExpanded(!expanded);
-  };
+  const allowZeroOrder =
+    item.allowZeroOrder === true ||
+    item.allowZeroOrder === 'true' ||
+    item.shelfLife === 'S';
+  const parsedAvailable = Number(item.availableQuantity);
+  const availableQuantity = Number.isFinite(parsedAvailable) ? Math.max(0, parsedAvailable) : 0;
+  const isIncreaseDisabled = !allowZeroOrder && availableQuantity <= 0;
 
   return (
     <View style={styles.itemContainer}>
@@ -56,40 +60,11 @@ const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
         </View>
         
         <Text style={styles.itemBrand}>{item.brand || item.vendor || 'No brand'}</Text>
-        
-        {/* {isDerived && item.ingredients?.length > 0 && (
-          <TouchableOpacity onPress={toggleExpand} activeOpacity={0.8}>
-            <View style={styles.ingredientsHeader}>
-              <Text style={styles.ingredientsTitle}>
-                Ingredients ({item.ingredients.length})
-              </Text>
-              <Icon 
-                name={expanded ? 'chevron-up' : 'chevron-down'} 
-                size={20} 
-                color={appTheme.colors.dark + '80'} 
-              />
-            </View>
-            {expanded && (
-              <View style={styles.ingredientsList}>
-                {item.ingredients.map((ingredient, index) => (
-                  <View key={index} style={styles.ingredientItem}>
-                    <Text style={styles.ingredientName}>
-                      • {ingredient.title}
-                    </Text>
-                    <Text style={styles.ingredientQuantity}>
-                      {ingredient.quantityPerUnit} {ingredient.units} per unit
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </TouchableOpacity>
-        )} */}
 
         {!isShortShelfLife && (
           <View style={styles.itemStats}>
             <Text style={styles.itemAvailable}>
-              Available: {item.availableQuantity} {item.units}
+              Available: {availableQuantity} {item.units}
             </Text>
           </View>
         )}
@@ -102,54 +77,41 @@ const CategoryItem = memo(({ item, onQuantityChange, cartItem }) => {
             onPress={() => {
               onQuantityChange(item, 'increase');
             }}
-            disabled={isAddLoading}
             activeOpacity={0.85}
           >
-            {isAddLoading && isItemLoading ? (
-              <View style={styles.addButtonGradient}>
-                <ActivityIndicator size="small" color={appTheme.colors.white} />
-              </View>
-            ) : (
-              <View style={styles.addButtonGradient}>
-                <Icon name="cart-plus" size={18} color={appTheme.colors.white} />
-                <Text style={styles.addButtonText}>Add</Text>
-              </View>
-            )}
+            <View style={styles.addButtonGradient}>
+              <Icon name="cart-plus" size={18} color={appTheme.colors.white} />
+              <Text style={styles.addButtonText}>Add</Text>
+            </View>
           </TouchableOpacity>
         ) : (
           <View style={styles.quantityWrapper}>
             <TouchableOpacity
               style={styles.quantityButton}
               onPress={() => onQuantityChange(item, 'decrease')}
-              disabled={isAddLoading}
               activeOpacity={0.75}
             >
-              {isAddLoading ? (
-                <ActivityIndicator size="small" color={appTheme.colors.white} />
-              ) : (
-                <Text style={styles.quantityButtonText}>−</Text>
-              )}
+              <Text style={styles.quantityButtonText}>−</Text>
             </TouchableOpacity>
 
-            <Text style={styles.quantityText}>
-              {isAddLoading ? (
-                <ActivityIndicator size="small" color={appTheme.colors.white} />
-              ) : (
-                currentQuantity
-              )}
-            </Text>
+            <Text style={styles.quantityText}>{currentQuantity}</Text>
 
             <TouchableOpacity
-              style={styles.quantityButton}
+              style={[
+                styles.quantityButton,
+                isIncreaseDisabled && styles.quantityButtonDisabled,
+              ]}
               onPress={() => onQuantityChange(item, 'increase')}
-              disabled={isAddLoading}
               activeOpacity={0.75}
             >
-              {isAddLoading ? (
-                <ActivityIndicator size="small" color={appTheme.colors.white} />
-              ) : (
-                <Text style={styles.quantityButtonText}>+</Text>
-              )}
+              <Text
+                style={[
+                  styles.quantityButtonText,
+                  isIncreaseDisabled && styles.quantityButtonTextDisabled,
+                ]}
+              >
+                +
+              </Text>
             </TouchableOpacity>
           </View>
         )}
@@ -167,85 +129,188 @@ const CategoryItemsScreen = ({ route }) => {
   const { reduxItems } = useSelector(state => state.cart);
   const dispatch = useDispatch();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const floatingBottom = Math.max(insets.bottom, 16) + 16;
+  const listBottomPadding = Math.max(insets.bottom, 16) + 96;
   const userId = user?.id;
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const flatListRef = useRef(null);
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const latestReduxItemsRef = useRef(reduxItems || {});
+  const latestItemsMapRef = useRef({});
+  const pendingDeltaRef = useRef({});
+  const flushingRef = useRef({});
+  const toastTimerRef = useRef(null);
+  const hasLoadedOnceRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const confirmedSnapshotRef = useRef({});
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    latestReduxItemsRef.current = reduxItems || {};
+  }, [reduxItems]);
+
+  useEffect(() => {
+    const map = {};
+    items.forEach(entry => {
+      const key = entry.id ?? entry.refId;
+      if (key !== undefined && key !== null) {
+        map[key] = entry;
+      }
+    });
+    latestItemsMapRef.current = map;
+  }, [items]);
+
+  const showToast = useCallback((message) => {
+    setToastMessage(message);
+    setToastVisible(true);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => setToastVisible(false), 2500);
+  }, []);
 
   const cartItemsCount = Object.values(reduxItems || {}).reduce(
     (sum, item) => sum + (item.quantity || 0),
     0
   );
 
-  useEffect(() => {
-    const fetchItems = async () => {
-      try {
-        // Fetch inventory items
-        const inventoryItemsQuery = firestore()
-          .collection('inventoryItems')
-          .where('categoryId', '==', categoryId);
+  const fetchCategoryItems = useCallback(async ({ showEmptyToast = true, useCache = true } = {}) => {
+    if (!categoryId) {
+      if (isMountedRef.current) setIsLoading(false);
+      return;
+    }
 
-        // Fetch ingredients with showInMobile: true
-        const ingredientsQuery = firestore()
-          .collection('ingredients')
-          .where('categoryId', '==', categoryId)
-          .where('showInMobile', '==', true);
+    const sortCombined = list =>
+      [...list].sort((a, b) => {
+        const cmp = String(a?.title || '').localeCompare(String(b?.title || ''));
+        if (cmp !== 0) return cmp;
+        return String(a?.refId ?? a?.id ?? '').localeCompare(String(b?.refId ?? b?.id ?? ''));
+      });
 
-        const [inventorySnapshot, ingredientsSnapshot] = await Promise.all([
-          inventoryItemsQuery.get(),
-          ingredientsQuery.get()
-        ]);
-
-        const combinedItems = [];
-
-        // Process inventory items (show all)
-        if (!inventorySnapshot.empty) {
-          inventorySnapshot.forEach(doc => {
-            const data = doc.data() || {};
-            combinedItems.push({
-              ...data,
-              id: data.id ?? doc.id,
-              refId: doc.id,
-              collection: 'inventoryItems',
-            });
+    const mapCombined = (inventorySnapshot, ingredientsSnapshot) => {
+      const combined = [];
+      if (inventorySnapshot && !inventorySnapshot.empty) {
+        inventorySnapshot.forEach(doc => {
+          const data = doc.data() || {};
+          combined.push({
+            ...data,
+            id: data.id ?? doc.id,
+            refId: doc.id,
+            collection: 'inventoryItems',
           });
-        }
-
-        // Process ingredients (only showInMobile: true)
-        if (!ingredientsSnapshot.empty) {
-          ingredientsSnapshot.forEach(doc => {
-            const data = doc.data() || {};
-            combinedItems.push({
-              ...data,
-              id: data.id ?? doc.id,
-              refId: doc.id,
-              collection: 'ingredients',
-            });
-          });
-        }
-
-        if (combinedItems.length === 0) {
-          showToast('No items found for this category');
-        }
-
-        setItems(combinedItems);
-      } catch (error) {
-        console.error('Error fetching items:', error);
-        showToast('Failed to fetch items. Please try again.');
-      } finally {
-        setIsLoading(false);
+        });
       }
+      if (ingredientsSnapshot && !ingredientsSnapshot.empty) {
+        ingredientsSnapshot.forEach(doc => {
+          const data = doc.data() || {};
+          combined.push({
+            ...data,
+            id: data.id ?? doc.id,
+            refId: doc.id,
+            collection: 'ingredients',
+          });
+        });
+      }
+      return sortCombined(combined);
     };
 
-    fetchItems();
-  }, [categoryId]);
+    try {
+      const inventoryItemsQuery = firestore()
+        .collection('inventoryItems')
+        .where('categoryId', '==', categoryId);
 
-  const showToast = (message) => {
-    setToastMessage(message);
-    setToastVisible(true);
-    setTimeout(() => setToastVisible(false), 3000);
-  };
+      const ingredientsQuery = firestore()
+        .collection('ingredients')
+        .where('categoryId', '==', categoryId)
+        .where('showInMobile', '==', true);
+
+      // Show locally cached items only on initial open so background refreshes never flash old stock
+      let servedFromCache = false;
+      if (useCache) {
+        try {
+          const [cachedInv, cachedIng] = await Promise.all([
+            inventoryItemsQuery.get({ source: 'cache' }),
+            ingredientsQuery.get({ source: 'cache' }),
+          ]);
+          if (!isMountedRef.current) return;
+          const isAnyFlushing = Object.values(flushingRef.current).some(Boolean);
+          const cachedItems = mapCombined(cachedInv, cachedIng);
+          if (cachedItems.length > 0 && !isAnyFlushing && !isCartSyncInFlight()) {
+            setItems(cachedItems);
+            setIsLoading(false);
+            hasLoadedOnceRef.current = true;
+            servedFromCache = true;
+          }
+        } catch (cacheErr) {
+          // Cache miss is expected on first visit
+        }
+      }
+
+      const [inventorySnapshot, ingredientsSnapshot] = await Promise.all([
+        inventoryItemsQuery.get(),
+        ingredientsQuery.get(),
+      ]);
+
+      if (!isMountedRef.current) return;
+      const isAnyFlushingNow = Object.values(flushingRef.current).some(Boolean);
+      if (isAnyFlushingNow || isCartSyncInFlight()) return;
+
+      const combinedItems = mapCombined(inventorySnapshot, ingredientsSnapshot);
+
+      if (showEmptyToast && combinedItems.length === 0 && !servedFromCache) {
+        showToast('No items found for this category');
+      }
+
+      if (combinedItems.length > 0 || !servedFromCache) {
+        setItems(combinedItems);
+      }
+      hasLoadedOnceRef.current = true;
+    } catch (error) {
+      console.error('Error fetching items:', error);
+      if (showEmptyToast && isMountedRef.current && !hasLoadedOnceRef.current) {
+        showToast('Failed to fetch items. Please try again.');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, [categoryId, showToast]);
+
+  useEffect(() => {
+    hasLoadedOnceRef.current = false;
+    setIsLoading(true);
+    fetchCategoryItems({ showEmptyToast: true, useCache: true });
+  }, [categoryId, fetchCategoryItems]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', async () => {
+      if (isCartSyncInFlight()) {
+        await waitForCartSync();
+      }
+      if (!isMountedRef.current) return;
+      const isActivelyFlushing = Object.values(flushingRef.current).some(Boolean);
+      if (hasLoadedOnceRef.current && !isActivelyFlushing) {
+        fetchCategoryItems({ showEmptyToast: false, useCache: false });
+      }
+    });
+    return unsubscribe;
+  }, [navigation, fetchCategoryItems]);
 
   const filteredItems = React.useMemo(() => 
     items.filter(item =>
@@ -254,100 +319,190 @@ const CategoryItemsScreen = ({ route }) => {
     [items, searchQuery]
   );
 
-  const handleQuantityChange = useCallback(async (item, action) => {
+  const flushQuantityChange = useCallback(async (itemKey, fallbackItem) => {
+    if (flushingRef.current[itemKey]) return;
+    flushingRef.current[itemKey] = true;
+    beginCartSync();
+
+    try {
+      while ((pendingDeltaRef.current[itemKey] || 0) !== 0) {
+        const deltaToCommit = pendingDeltaRef.current[itemKey];
+        pendingDeltaRef.current[itemKey] = 0;
+
+        const currentCart = latestReduxItemsRef.current || {};
+        const liveItem = latestItemsMapRef.current[itemKey] || fallbackItem;
+        const targetDocId = liveItem.refId || liveItem.id;
+
+        const sanitizedCart = Object.fromEntries(
+          Object.entries(currentCart).map(([k, v]) => [
+            k,
+            Object.fromEntries(Object.entries(v || {}).filter(([, val]) => val !== undefined)),
+          ])
+        );
+
+        await firestore().runTransaction(async tx => {
+          if (targetDocId) {
+            const itemRef = firestore()
+              .collection(liveItem.collection || 'inventoryItems')
+              .doc(targetDocId);
+            const itemSnap = await tx.get(itemRef);
+            if (itemSnap.exists) {
+              const data = itemSnap.data() || {};
+              const rawAvail = Number(data.availableQuantity);
+              const serverAvail = Number.isFinite(rawAvail) ? Math.max(0, rawAvail) : 0;
+              const rawSold = Number(data.soldQuantity);
+              const serverSold = Number.isFinite(rawSold) ? Math.max(0, rawSold) : 0;
+              const itemAllowZero =
+                data.allowZeroOrder === true ||
+                data.allowZeroOrder === 'true' ||
+                data.shelfLife === 'S' ||
+                liveItem.allowZeroOrder === true ||
+                liveItem.allowZeroOrder === 'true' ||
+                liveItem.shelfLife === 'S';
+
+              if (deltaToCommit > 0 && !itemAllowZero && serverAvail < deltaToCommit) {
+                throw new Error('OUT_OF_STOCK');
+              }
+
+              const nextAvail = Math.max(0, serverAvail - deltaToCommit);
+              const nextSold = Math.max(0, serverSold + deltaToCommit);
+              tx.update(itemRef, {
+                availableQuantity: nextAvail,
+                soldQuantity: nextSold,
+              });
+            }
+          }
+
+          tx.set(firestore().collection('userCart').doc(userId), sanitizedCart);
+        });
+
+        // Preserve committed state as new rollback baseline before any subsequent taps
+        confirmedSnapshotRef.current[itemKey] = {
+          prevCart: currentCart,
+          prevItem: latestItemsMapRef.current[itemKey] || fallbackItem,
+        };
+      }
+      delete confirmedSnapshotRef.current[itemKey];
+    } catch (error) {
+      console.error('Error updating item:', error?.code, error?.message, error);
+      pendingDeltaRef.current[itemKey] = 0;
+      const snapshotBeforeFlush = confirmedSnapshotRef.current[itemKey];
+      delete confirmedSnapshotRef.current[itemKey];
+      if (snapshotBeforeFlush) {
+        const { prevCart, prevItem } = snapshotBeforeFlush;
+        latestReduxItemsRef.current = prevCart;
+        if (prevCart[itemKey]) {
+          dispatch(addItemToCart(prevCart[itemKey]));
+        } else {
+          dispatch(removeItemFromCart(itemKey));
+        }
+        if (prevItem) {
+          const syncedPrevItem =
+            error?.message === 'OUT_OF_STOCK'
+              ? { ...prevItem, availableQuantity: 0 }
+              : prevItem;
+          latestItemsMapRef.current[itemKey] = syncedPrevItem;
+          setItems(prevItems =>
+            prevItems.map(i => ((i.id ?? i.refId) === itemKey ? syncedPrevItem : i))
+          );
+        }
+      }
+      if (error?.message === 'OUT_OF_STOCK') {
+        showToast('Maximum available quantity reached');
+      } else {
+        const reason = error?.code ? ` (${error.code})` : '';
+        showToast(`Failed to update quantity${reason}. Please try again.`);
+      }
+    } finally {
+      flushingRef.current[itemKey] = false;
+      endCartSync();
+    }
+  }, [dispatch, userId, showToast]);
+
+  const handleQuantityChange = useCallback((item, action) => {
     if (!userId) {
       showToast('Session expired. Please login again.');
       return;
     }
 
     const itemKey = item.id ?? item.refId;
-    const targetDocId = item.refId || item.id;
-    const safeReduxItems = reduxItems || {};
-    const currentQuantity = safeReduxItems[itemKey]?.quantity || 0;
-    const parsedAvailable = Number(item.availableQuantity);
-    const availableQuantity = Number.isFinite(parsedAvailable) ? parsedAvailable : 0;
+    const safeReduxItems = latestReduxItemsRef.current || {};
+    const liveItem = latestItemsMapRef.current[itemKey] || item;
+    const currentQuantity = Number(safeReduxItems[itemKey]?.quantity || 0);
+    const parsedAvailable = Number(liveItem.availableQuantity);
+    const availableQuantity = Number.isFinite(parsedAvailable) ? Math.max(0, parsedAvailable) : 0;
     const allowZeroOrder =
-      item.allowZeroOrder === true ||
-      item.allowZeroOrder === 'true' ||
-      item.shelfLife === 'S';
+      liveItem.allowZeroOrder === true ||
+      liveItem.allowZeroOrder === 'true' ||
+      liveItem.shelfLife === 'S';
 
     let newQuantity = action === 'increase' ? currentQuantity + 1 : currentQuantity - 1;
-
-    // Validate quantity bounds
-    if (!allowZeroOrder && newQuantity > availableQuantity) {
-      showToast('Maximum available quantity reached');
-      return;
-    } else if (newQuantity < 0) {
+    if (newQuantity < 0) {
       newQuantity = 0;
     }
 
-    const delta = newQuantity - currentQuantity;
-    const updatedAvailableQuantity = availableQuantity - delta;
+    const stepDelta = newQuantity - currentQuantity;
+    if (stepDelta === 0) return;
 
-    try {
-      // Firestore batch update
-      const batch = firestore().batch();
-      const itemRef = firestore().collection(item.collection || 'inventoryItems').doc(targetDocId);
-
-      batch.update(itemRef, {
-        availableQuantity: updatedAvailableQuantity,
-        soldQuantity: increment(delta),
-      });
-
-      await batch.commit();
-
-      // Update local item list state
-      setItems(prevItems =>
-        prevItems.map(i =>
-          (i.id ?? i.refId) === itemKey
-            ? {
-                ...i,
-                availableQuantity: updatedAvailableQuantity,
-                soldQuantity: (Number(i.soldQuantity) || 0) + delta,
-              }
-            : i
-        )
-      );
-
-      const updatedItemPayload = Object.fromEntries(
-        Object.entries({
-          ...item,
-          id: itemKey,
-          quantity: newQuantity,
-          availableQuantity: updatedAvailableQuantity,
-        }).filter(([, val]) => val !== undefined)
-      );
-
-      // Update Redux cart state
-      if (newQuantity === 0) {
-        dispatch(removeItemFromCart(itemKey));
-      } else {
-        dispatch(addItemToCart(updatedItemPayload));
-      }
-
-      // Build updated cart object
-      const updatedCart = { ...safeReduxItems };
-      if (newQuantity === 0) {
-        delete updatedCart[itemKey];
-      } else {
-        updatedCart[itemKey] = updatedItemPayload;
-      }
-
-      // Update Firestore user cart
-      await firestore().collection('userCart').doc(userId).set(updatedCart);
-
-      // Show appropriate toast
-      if (newQuantity === 1 && action === 'increase') {
-        showToast('Item added to cart!');
-      } else if (newQuantity === 0 && action === 'decrease') {
-        showToast('Item removed from cart.');
-      }
-    } catch (error) {
-      console.error('Error updating item:', error?.code, error?.message, error);
-      const reason = error?.code ? ` (${error.code})` : '';
-      showToast(`Failed to update quantity${reason}. Please try again.`);
+    // Only enforce stock limit when increasing; decreasing restores stock and must always work
+    if (stepDelta > 0 && !allowZeroOrder && stepDelta > availableQuantity) {
+      showToast('Maximum available quantity reached');
+      return;
     }
-  }, [reduxItems, dispatch, userId]);
+
+    if (!flushingRef.current[itemKey] && !confirmedSnapshotRef.current[itemKey]) {
+      confirmedSnapshotRef.current[itemKey] = {
+        prevCart: safeReduxItems,
+        prevItem: liveItem,
+      };
+    }
+
+    const updatedAvailableQuantity = Math.max(0, availableQuantity - stepDelta);
+    const updatedItemState = {
+      ...liveItem,
+      availableQuantity: updatedAvailableQuantity,
+      soldQuantity: Math.max(0, (Number(liveItem.soldQuantity) || 0) + stepDelta),
+    };
+
+    latestItemsMapRef.current[itemKey] = updatedItemState;
+    setItems(prevItems =>
+      prevItems.map(i =>
+        (i.id ?? i.refId) === itemKey ? updatedItemState : i
+      )
+    );
+
+    const updatedItemPayload = Object.fromEntries(
+      Object.entries({
+        ...updatedItemState,
+        id: itemKey,
+        quantity: newQuantity,
+        availableQuantity: updatedAvailableQuantity,
+      }).filter(([, val]) => val !== undefined)
+    );
+
+    const updatedCart = { ...safeReduxItems };
+    if (newQuantity === 0) {
+      delete updatedCart[itemKey];
+      dispatch(removeItemFromCart(itemKey));
+      if (Object.keys(updatedCart).length === 0) {
+        clearLocalCartNonEmpty();
+      }
+    } else {
+      updatedCart[itemKey] = updatedItemPayload;
+      markLocalCartNonEmpty();
+      dispatch(addItemToCart(updatedItemPayload));
+    }
+    latestReduxItemsRef.current = updatedCart;
+
+    if (newQuantity === 1 && action === 'increase') {
+      showToast('Item added to cart!');
+    } else if (newQuantity === 0 && action === 'decrease') {
+      showToast('Item removed from cart.');
+    }
+
+    pendingDeltaRef.current[itemKey] = (pendingDeltaRef.current[itemKey] || 0) + stepDelta;
+    flushQuantityChange(itemKey, updatedItemState);
+  }, [dispatch, userId, showToast, flushQuantityChange]);
   
 
   const renderItem = useCallback(({ item }) => (
@@ -359,56 +514,58 @@ const CategoryItemsScreen = ({ route }) => {
     />
   ), [reduxItems, handleQuantityChange]);
 
-  const FloatingCartButton = () => {
-    const translateY = scrollY.interpolate({
-      inputRange: [0, 50],
-      outputRange: [0, 100],
-      extrapolate: 'clamp',
-    });
-
-    return (
-      <Animated.View style={[styles.floatingCartContainer,
-      //  { transform: [{ translateY }] }
-       ]}>
-        <TouchableOpacity
-          style={styles.floatingCartButton}
-          onPress={() => navigation.navigate('CartScreen')}
-          activeOpacity={0.9}
-        >
-          <LinearGradient
-            colors={[appTheme.colors.primary, appTheme.colors.primary]}
-            // style={styles.floatingCartGradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-          >
-            <View style={styles.floatingCartGradient}>
-              <View style={styles.cartContentContainer}>
-                <Icon name="cart" size={24} color={appTheme.colors.white} />
-                {cartItemsCount > 0 && (
-                  <View style={styles.floatingCartBadge}>
-                    <Text style={styles.floatingCartBadgeText}>{cartItemsCount}</Text>
-                  </View>
-                )}
+  const renderFloatingCartButton = () => (
+    <View style={[styles.floatingCartContainer, { bottom: floatingBottom }]}>
+      <TouchableOpacity
+        style={styles.floatingCartButton}
+        onPress={() => navigation.navigate('CartScreen')}
+        activeOpacity={0.9}
+      >
+        <View style={styles.floatingCartGradient}>
+          <View style={styles.cartContentContainer}>
+            <Icon name="cart" size={24} color={appTheme.colors.white} />
+            {cartItemsCount > 0 && (
+              <View style={styles.floatingCartBadge}>
+                <Text style={styles.floatingCartBadgeText}>{cartItemsCount}</Text>
               </View>
-              {/* <View style={styles.cartTotalContainer}>
-                <Text style={styles.cartTotalText}>
-                  ₹{Object.values(reduxItems).reduce(
-                    (sum, item) => sum + ((item.sellingPrice || item.price || 0) * (item.quantity || 0)),
-                    0
-                  ).toFixed(2)}
-                </Text>
-              </View> */}
-            </View>
-          </LinearGradient>
-        </TouchableOpacity>
-      </Animated.View>
-    );
-  };
+            )}
+          </View>
+        </View>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderScreenHeader = () => (
+    <GradientBox
+      colors={[appTheme.colors.primary, appTheme.colors.secondary]}
+      style={[styles.header, { paddingTop: headerTopPadding }]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 0 }}
+    >
+      <TouchableOpacity
+        onPress={() => navigation.goBack()}
+        style={styles.backButton}
+        activeOpacity={0.8}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      >
+        <Icon2
+          name="arrow-back"
+          size={20}
+          color={appTheme.colors.white}
+        />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>{categoryName || 'Items'}</Text>
+    </GradientBox>
+  );
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={appTheme.colors.primary} />
+      <View style={styles.safeArea}>
+        <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
+        {renderScreenHeader()}
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={appTheme.colors.primary} />
+        </View>
       </View>
     );
   }
@@ -416,25 +573,7 @@ const CategoryItemsScreen = ({ route }) => {
   return (
     <View style={styles.safeArea}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
-      <LinearGradient
-        colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-        style={styles.header}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-      >
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.backButton}
-          activeOpacity={0.8}
-        >
-          <Icon2
-            name="arrow-back"
-            size={20}
-            color={appTheme.colors.white}
-          />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>{categoryName}</Text>
-      </LinearGradient>
+      {renderScreenHeader()}
 
       <View style={styles.container}>
         <View style={styles.searchContainer}>
@@ -461,23 +600,24 @@ const CategoryItemsScreen = ({ route }) => {
           )}
         </View>
 
-        <Animated.FlatList
+        <FlatList
           ref={flatListRef}
           data={filteredItems}
           renderItem={renderItem}
-          keyExtractor={item => item.refId}
-          contentContainerStyle={styles.listContainer}
-          showsVerticalScrollIndicator={false}
-          onScroll={Animated.event(
-            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-            { useNativeDriver: true }
-          )}
-          scrollEventThrottle={16}
+          keyExtractor={item => String(item.refId || item.id)}
+          style={styles.flatList}
+          contentContainerStyle={[styles.listContainer, { paddingBottom: listBottomPadding }]}
+          showsVerticalScrollIndicator={true}
+          bounces={true}
+          alwaysBounceVertical={true}
+          scrollEnabled={true}
+          contentInsetAdjustmentBehavior="never"
           removeClippedSubviews={false}
           keyboardShouldPersistTaps="handled"
-          initialNumToRender={10}
-          maxToRenderPerBatch={10}
-          windowSize={5}
+          keyboardDismissMode="on-drag"
+          initialNumToRender={16}
+          maxToRenderPerBatch={16}
+          windowSize={15}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Icon name="food-off" size={48} color={appTheme.colors.dark + '50'} />
@@ -489,7 +629,7 @@ const CategoryItemsScreen = ({ route }) => {
         />
       </View>
 
-      <FloatingCartButton />
+      {renderFloatingCartButton()}
       <Toast message={toastMessage} visible={toastVisible} />
     </View>
   );
@@ -509,7 +649,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 10 : 50,
     paddingBottom: 14,
     paddingHorizontal: 16,
     elevation: 4,
@@ -517,6 +656,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.12,
     shadowRadius: 6,
+    zIndex: 2,
+  },
+  flatList: {
+    flex: 1,
   },
   headerTitle: {
     flex: 1,
@@ -695,11 +838,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  quantityButtonDisabled: {
+    backgroundColor: '#B5BEB3',
+  },
   quantityButtonText: {
     color: appTheme.colors.white,
     fontSize: 19,
     fontWeight: '700',
     lineHeight: 22,
+  },
+  quantityButtonTextDisabled: {
+    color: '#EEF2EC',
   },
   quantityText: {
     minWidth: 26,
@@ -726,6 +875,7 @@ const styles = StyleSheet.create({
   floatingCartGradient: {
     width: 56,
     height: 56,
+    backgroundColor: appTheme.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },

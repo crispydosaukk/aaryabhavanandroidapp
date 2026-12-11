@@ -10,7 +10,11 @@ const cartSlice = createSlice({
     addItemToCart: (state, action) => {
       const { id, quantity } = action.payload;
       if (state.reduxItems[id]) {
-        state.reduxItems[id].quantity = quantity;
+        state.reduxItems[id] = {
+          ...state.reduxItems[id],
+          ...action.payload,
+          quantity,
+        };
       } else {
         state.reduxItems[id] = { ...action.payload, quantity };
       }

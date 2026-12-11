@@ -2,20 +2,20 @@ import React, {useEffect, useState} from 'react';
 import {
   View,
   Text,
-  FlatList,
   TouchableOpacity,
   Modal,
   StyleSheet,
   ActivityIndicator,
-  SafeAreaView,
-  Image,
   Platform,
   Linking,
   StatusBar,
+  RefreshControl,
 } from 'react-native';
+import {FlatList, GestureHandlerRootView, ScrollView} from 'react-native-gesture-handler';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import firestore from '@react-native-firebase/firestore';
 import {useSelector} from 'react-redux';
-import {ScrollView} from 'react-native-gesture-handler';
 import appTheme from '../abTheme';
 import moment from 'moment';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -31,12 +31,22 @@ import {
 } from 'react-native-permissions';
 import CustomDialog from '../components/CustomDialog';
 
+const ORDERS_CACHE_PREFIX = 'orders_cache_v1_';
+
 const OrderHistoryScreen = () => {
   const {user} = useSelector(state => state.user);
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const listBottomPadding = Math.max(insets.bottom, 16) + 96;
   const [orders, setOrders] = useState([]);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [sortBy, setSortBy] = useState('newest');
   const [filterStatus, setFilterStatus] = useState('all');
   const [dialog, setDialog] = useState({ visible: false });
@@ -44,30 +54,125 @@ const OrderHistoryScreen = () => {
   const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
   const showDialog = (cfg) => setDialog({ visible: true, ...cfg });
 
-  useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('invoices')
-      .where('userId', '==', user.id)
-      .orderBy('createdAt', 'desc')
-      .onSnapshot((ordersSnapshot) => {
-        const userOrders = ordersSnapshot.docs.map(doc => {
-          const data = doc.data();
-          return {
-            id: doc.id,
-            ...data,
-            formattedDate: formatDate(data.createdAt),
-            timestamp: data.updatedAt || data.createdAt,
-          };
-        });
-        setOrders(userOrders);
-        setLoading(false);
-      }, (error) => {
-        console.error('Error fetching orders:', error);
-        setLoading(false);
-      });
+  const getOrderTimeMs = val => {
+    if (!val) return 0;
+    if (typeof val === 'string') return new Date(val).getTime() || 0;
+    if (typeof val?.toMillis === 'function') return val.toMillis();
+    if (typeof val?.toDate === 'function') return val.toDate().getTime();
+    if (typeof val?._seconds === 'number') return val._seconds * 1000;
+    return 0;
+  };
 
-    return () => unsubscribe();
-  }, [user.id]);
+  const mapAndSortOrders = snapshot =>
+    snapshot.docs
+      .map(doc => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          ...data,
+          formattedDate: formatDate(data.createdAt),
+          timestamp: data.updatedAt || data.createdAt,
+        };
+      })
+      .sort((a, b) => getOrderTimeMs(b.createdAt || b.timestamp) - getOrderTimeMs(a.createdAt || a.timestamp));
+
+  useEffect(() => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
+
+    let isCancelled = false;
+    let receivedSnapshot = false;
+    const cacheKey = `${ORDERS_CACHE_PREFIX}${user.id}`;
+    const invoicesQuery = firestore()
+      .collection('invoices')
+      .where('userId', '==', user.id);
+
+    // 1. Hydrate immediately from AsyncStorage so My Orders opens without waiting
+    AsyncStorage.getItem(cacheKey)
+      .then(cachedJson => {
+        if (isCancelled || !cachedJson) return;
+        const parsed = JSON.parse(cachedJson);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setOrders(parsed);
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+
+    // 2. Also warm from Firestore offline cache
+    invoicesQuery
+      .get({ source: 'cache' })
+      .then(cachedSnap => {
+        if (!isCancelled && cachedSnap && !cachedSnap.empty) {
+          const list = mapAndSortOrders(cachedSnap);
+          setOrders(list);
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+
+    // 3. Fallback direct server read if listener takes >4s
+    const directFallbackTimer = setTimeout(() => {
+      if (isCancelled || receivedSnapshot) return;
+      invoicesQuery
+        .get()
+        .then(snap => {
+          if (isCancelled || receivedSnapshot) return;
+          const list = mapAndSortOrders(snap);
+          setOrders(list);
+          setLoading(false);
+          AsyncStorage.setItem(cacheKey, JSON.stringify(list)).catch(() => {});
+        })
+        .catch(() => {
+          if (!isCancelled) setLoading(false);
+        });
+    }, 4000);
+
+    const unsubscribe = invoicesQuery.onSnapshot(
+      ordersSnapshot => {
+        if (isCancelled) return;
+        receivedSnapshot = true;
+        clearTimeout(directFallbackTimer);
+        const list = mapAndSortOrders(ordersSnapshot);
+        setOrders(list);
+        setLoading(false);
+        setRefreshing(false);
+        AsyncStorage.setItem(cacheKey, JSON.stringify(list)).catch(() => {});
+      },
+      error => {
+        console.error('Error fetching orders:', error);
+        if (!isCancelled) {
+          clearTimeout(directFallbackTimer);
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+    );
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(directFallbackTimer);
+      unsubscribe?.();
+    };
+  }, [user?.id]);
+
+  const onRefreshOrders = async () => {
+    if (!user?.id) return;
+    setRefreshing(true);
+    try {
+      const snap = await firestore()
+        .collection('invoices')
+        .where('userId', '==', user.id)
+        .get();
+      setOrders(mapAndSortOrders(snap));
+    } catch (error) {
+      console.error('Error refreshing orders:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const formatDate = (timestamp) => {
     if (!timestamp) return 'N/A';
@@ -125,7 +230,7 @@ const OrderHistoryScreen = () => {
         if (result === RESULTS.BLOCKED) {
           showDialog({
             type: 'warning',
-            icon: 'folder-lock-outline',
+            icon: 'lock-outline',
             title: 'Permission Required',
             message: 'This app needs storage permissions to save files. Please enable them in your device settings.',
             buttons: [
@@ -528,8 +633,8 @@ const generatePDF = async (order) => {
     }
 
     return sortedOrders.sort((a, b) => {
-      const timeA = typeof a.timestamp === 'string' ? new Date(a.timestamp) : a.timestamp?.toDate() || 0;
-      const timeB = typeof b.timestamp === 'string' ? new Date(b.timestamp) : b.timestamp?.toDate() || 0;
+      const timeA = getOrderTimeMs(a.createdAt || a.timestamp);
+      const timeB = getOrderTimeMs(b.createdAt || b.timestamp);
 
       return sortBy === 'newest' ? timeB - timeA : timeA - timeB;
     });
@@ -612,23 +717,40 @@ const generatePDF = async (order) => {
     </TouchableOpacity>
   );
 
-  const renderOrderDetails = () => (
-    <View style={styles.modalContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-      <View style={styles.modalHeader}>
-        <Text style={styles.modalTitle}>Order Details</Text>
-        <TouchableOpacity
-          onPress={() => setModalVisible(false)}
-          style={styles.modalCloseBtn}
-          activeOpacity={0.7}>
-          <Icon name="close" size={20} color={appTheme.colors.dark} />
-        </TouchableOpacity>
-      </View>
+  const renderOrderDetails = () => {
+    const modalTopPadding =
+      Math.max(
+        insets.top,
+        Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 48,
+      ) + 10;
+    const modalBottomPadding = Math.max(insets.bottom, 20) + 12;
+    const orderItems = Array.isArray(selectedOrder?.items) ? selectedOrder.items : [];
+    return (
+      <View style={styles.modalContainer}>
+        <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+        <View style={[styles.modalHeader, {paddingTop: modalTopPadding}]}>
+          <Text style={styles.modalTitle}>Order Details</Text>
+          <TouchableOpacity
+            onPress={() => setModalVisible(false)}
+            style={styles.modalCloseBtn}
+            activeOpacity={0.7}
+            hitSlop={{top: 12, bottom: 12, left: 12, right: 12}}>
+            <Icon name="close" size={20} color={appTheme.colors.dark} />
+          </TouchableOpacity>
+        </View>
 
-      <ScrollView
-        style={styles.modalContent}
-        contentContainerStyle={{paddingBottom: 40}}
-        showsVerticalScrollIndicator={false}>
+        <View style={styles.modalScrollWrapper}>
+          <ScrollView
+            style={styles.modalScrollView}
+            contentContainerStyle={[
+              styles.modalScrollContent,
+              {paddingBottom: 24},
+            ]}
+            showsVerticalScrollIndicator={true}
+            bounces={true}
+            alwaysBounceVertical={true}
+            scrollEnabled={true}
+            contentInsetAdjustmentBehavior="never">
         {/* Order Summary */}
         <View style={styles.detailSection}>
           <Text style={styles.sectionTitle}>Order Summary</Text>
@@ -658,8 +780,8 @@ const generatePDF = async (order) => {
 
         {/* Items List */}
         <View style={styles.detailSection}>
-          <Text style={styles.sectionTitle}>Items ({selectedOrder.items.length})</Text>
-          {selectedOrder.items.map((item, index) => (
+          <Text style={styles.sectionTitle}>Items ({orderItems.length})</Text>
+          {orderItems.map((item, index) => (
             <View key={index} style={styles.itemRow}>
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName}>{item.title}</Text>
@@ -690,9 +812,15 @@ const generatePDF = async (order) => {
             <Text style={styles.notesText}>{selectedOrder.notes}</Text>
           </View>
         )}
-        <View style={styles.detailSection}>
-          <Text style={styles.sectionTitle}>Download Options</Text>
-          <View style={{flexDirection: 'row', gap: 12}}>
+          </ScrollView>
+        </View>
+
+        <View
+          style={[
+            styles.modalFooter,
+            {paddingBottom: modalBottomPadding},
+          ]}>
+          <View style={styles.modalFooterButtons}>
             <TouchableOpacity
               style={styles.downloadButton}
               activeOpacity={0.85}
@@ -709,9 +837,9 @@ const generatePDF = async (order) => {
             </TouchableOpacity>
           </View>
         </View>
-      </ScrollView>
-    </View>
-  );
+      </View>
+    );
+  };
 
   if (loading) {
     return (
@@ -724,7 +852,7 @@ const generatePDF = async (order) => {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-      <View style={styles.header}>
+      <View style={[styles.header, {paddingTop: headerTopPadding}]}>
         <Text style={styles.headerTitle}>My Orders</Text>
         <View style={styles.sortContainer}>
           <TouchableOpacity
@@ -756,14 +884,33 @@ const generatePDF = async (order) => {
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyTitle}>No orders yet</Text>
           <Text style={styles.emptySubtitle}>Your orders will appear here</Text>
+          <TouchableOpacity
+            style={styles.retryOrdersBtn}
+            onPress={onRefreshOrders}
+            activeOpacity={0.85}>
+            <Text style={styles.retryOrdersBtnText}>Refresh</Text>
+          </TouchableOpacity>
         </View>
       ) : (
         <FlatList
           data={getSortedOrders()}
           renderItem={renderOrderItem}
           keyExtractor={item => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
+          style={styles.flatList}
+          contentContainerStyle={[styles.listContent, {paddingBottom: listBottomPadding}]}
+          showsVerticalScrollIndicator={true}
+          scrollEnabled={true}
+          removeClippedSubviews={false}
+          initialNumToRender={12}
+          contentInsetAdjustmentBehavior="never"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefreshOrders}
+              colors={[appTheme.colors.primary]}
+              tintColor={appTheme.colors.primary}
+            />
+          }
         />
       )}
 
@@ -773,16 +920,18 @@ const generatePDF = async (order) => {
         transparent={false}
         onRequestClose={() => setModalVisible(false)}
       >
-        {selectedOrder && renderOrderDetails()}
-        <CustomDialog
-          visible={dialog.visible && modalVisible}
-          type={dialog.type}
-          icon={dialog.icon}
-          title={dialog.title}
-          message={dialog.message}
-          buttons={dialog.buttons}
-          onClose={closeDialog}
-        />
+        <GestureHandlerRootView style={{flex: 1}}>
+          {selectedOrder && renderOrderDetails()}
+          <CustomDialog
+            visible={dialog.visible && modalVisible}
+            type={dialog.type}
+            icon={dialog.icon}
+            title={dialog.title}
+            message={dialog.message}
+            buttons={dialog.buttons}
+            onClose={closeDialog}
+          />
+        </GestureHandlerRootView>
       </Modal>
       <CustomDialog
         visible={dialog.visible && !modalVisible}
@@ -814,10 +963,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: appTheme.colors.white,
     paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(0, 0, 0, 0.05)',
+  },
+  flatList: {
+    flex: 1,
   },
   headerTitle: {
     fontSize: 24,
@@ -958,6 +1109,18 @@ const styles = StyleSheet.create({
     color: '#666666',
     textAlign: 'center',
   },
+  retryOrdersBtn: {
+    marginTop: 16,
+    backgroundColor: appTheme.colors.primary,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  retryOrdersBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   modalContainer: {
     flex: 1,
     backgroundColor: appTheme.colors.white,
@@ -966,12 +1129,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 18,
     paddingBottom: 14,
     paddingHorizontal: 20,
     backgroundColor: appTheme.colors.white,
     borderBottomWidth: 1,
     borderBottomColor: '#ECEFE9',
+    zIndex: 2,
   },
   modalTitle: {
     fontSize: 20,
@@ -986,7 +1149,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalContent: {
+  modalScrollWrapper: {
+    flex: 1,
+    minHeight: 0,
+  },
+  modalScrollView: {
+    flex: 1,
+  },
+  modalScrollContent: {
     paddingHorizontal: 20,
     paddingTop: 18,
   },
@@ -1074,6 +1244,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#F6F7F4',
     padding: 12,
     borderRadius: 12,
+  },
+  modalFooter: {
+    backgroundColor: appTheme.colors.white,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#ECEFE9',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+  },
+  modalFooterButtons: {
+    flexDirection: 'row',
+    gap: 12,
   },
   downloadButton: {
     flex: 1,

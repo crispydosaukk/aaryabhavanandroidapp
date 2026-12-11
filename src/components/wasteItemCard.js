@@ -103,8 +103,13 @@ const WasteItemCard = ({ item, onPress }) => {
         ? 'CUSTOM'
         : null;
 
+    const CardWrapper = onPress ? TouchableOpacity : View;
+    const cardWrapperProps = onPress
+        ? { style: styles.card, onPress, activeOpacity: 0.78 }
+        : { style: styles.card };
+
     return (
-        <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.78}>
+        <CardWrapper {...cardWrapperProps}>
             <View style={styles.topRow}>
                 {item.imageUrl ? (
                     <Image source={{ uri: item.imageUrl }} style={styles.itemImage} />
@@ -159,7 +164,7 @@ const WasteItemCard = ({ item, onPress }) => {
                 </View>
                 <Text style={styles.loggedLabel}>Recorded</Text>
             </View>
-        </TouchableOpacity>
+        </CardWrapper>
     );
 };
 

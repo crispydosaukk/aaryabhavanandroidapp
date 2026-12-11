@@ -9,15 +9,16 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
   StatusBar,
-  SafeAreaView,
   Keyboard,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDispatch } from 'react-redux';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, query, where, getDocs } from '@react-native-firebase/firestore';
 import LinearGradient from 'react-native-linear-gradient';
+import GradientBox from '../components/GradientBox';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { login } from '../features/user-slice';
 import { db } from '../firebase-config';
@@ -184,7 +185,7 @@ const LoginScreen = ({ navigation, route }) => {
   };
 
   const renderLoginForm = () => (
-    <LinearGradient
+    <GradientBox
       colors={['#FFFDF4', '#FDF7DC', '#FAF0C8']}
       start={{ x: 0.2, y: 0 }}
       end={{ x: 0.8, y: 1 }}
@@ -192,6 +193,7 @@ const LoginScreen = ({ navigation, route }) => {
     >
       <StatusBar barStyle="dark-content" backgroundColor={SCREEN_BG} />
       <SafeAreaView
+        edges={['top', 'bottom']}
         style={styles.safeArea}
         onLayout={e => {
           const h = e.nativeEvent.layout.height;
@@ -207,9 +209,12 @@ const LoginScreen = ({ navigation, route }) => {
         >
           <ScrollView
             ref={scrollRef}
+            style={styles.flex}
             contentContainerStyle={styles.scrollContainer}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            bounces={true}
+            contentInsetAdjustmentBehavior="never"
           >
             <View style={styles.logoContainer}>
               <Image source={logo} style={styles.logo} />
@@ -360,7 +365,7 @@ const LoginScreen = ({ navigation, route }) => {
                 activeOpacity={0.85}
                 style={styles.loginButton}
               >
-                <LinearGradient
+                <GradientBox
                   colors={[appTheme.colors.primary, appTheme.colors.secondary]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
@@ -374,7 +379,7 @@ const LoginScreen = ({ navigation, route }) => {
                   ) : (
                     <Text style={styles.loginButtonText}>LOGIN</Text>
                   )}
-                </LinearGradient>
+                </GradientBox>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -388,7 +393,7 @@ const LoginScreen = ({ navigation, route }) => {
         message={dialog.message}
         onClose={closeDialog}
       />
-    </LinearGradient>
+    </GradientBox>
   );
 
   return loading ? (
@@ -407,7 +412,6 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0,
   },
   flex: {
     flex: 1,

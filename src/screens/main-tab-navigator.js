@@ -4,14 +4,16 @@ import {
   View, 
   StyleSheet, 
   Platform, 
-  SafeAreaView, 
   Image, 
   Dimensions,
   TouchableOpacity,
-  Animated
+  Animated,
+  StatusBar,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
+import GradientBox from '../components/GradientBox';
 import HomeScreen from './home-screen';
 import OrderHistoryScreen from './order-history-screen';
 import ProfileIcon from '../components/profile-icon';
@@ -106,34 +108,50 @@ const TabButton = ({ accessibilityState, children, onPress, iconName }) => {
 };
 
 // Custom header component
-const CustomHeader = () => (
-  <LinearGradient
-    colors={[appTheme.colors.primary, appTheme.colors.secondary]}
-    start={{ x: 0, y: 0 }}
-    end={{ x: 1, y: 0 }}
-    style={styles.headerGradient}
-  >
-    <SafeAreaView style={styles.headerContainer}>
-      <ProfileIcon />
-      <Image
-        source={logo}
-        style={styles.logoImage}
-        resizeMode="contain"
-      />
-      <CartIcon notificationCount={5} />
-    </SafeAreaView>
-  </LinearGradient>
-);
+const CustomHeader = () => {
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+  );
+  return (
+    <GradientBox
+      colors={[appTheme.colors.primary, appTheme.colors.secondary]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 0 }}
+      style={[styles.headerGradient, { paddingTop: topInset }]}
+    >
+      <View style={styles.headerContainer}>
+        <ProfileIcon />
+        <Image
+          source={logo}
+          style={styles.logoImage}
+          resizeMode="contain"
+        />
+        <CartIcon />
+      </View>
+    </GradientBox>
+  );
+};
 
 const MainTabNavigator = () => {
+  const insets = useSafeAreaInsets();
+  const tabBarBottom =
+    Platform.OS === 'ios'
+      ? Math.max(insets.bottom, 12) + 2
+      : Math.max(insets.bottom, 15);
+
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <Tab.Navigator
+        detachInactiveScreens={Platform.OS === 'android'}
         screenOptions={{
-          tabBarStyle: styles.tabBar,
+          tabBarStyle: [styles.tabBar, { bottom: tabBarBottom }],
           headerShown: false,
           tabBarShowLabel: false,
           tabBarHideOnKeyboard: true,
+          lazy: true,
+          animation: 'fade',
         }}
       >
         <Tab.Screen
@@ -167,18 +185,16 @@ const MainTabNavigator = () => {
           }}
         />
       </Tab.Navigator>
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: appTheme.colors.pastelCream,
-    marginBottom: Platform.OS == 'ios' ? -68 : -18
+    backgroundColor: '#F7F8F5',
   },
   headerGradient: {
-    paddingTop: Platform.OS === 'android' ? 30 : 0,
     elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },

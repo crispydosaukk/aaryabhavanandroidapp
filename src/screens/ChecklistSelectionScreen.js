@@ -6,16 +6,24 @@ import {
   StyleSheet,
   Platform,
   StatusBar,
-  ScrollView,
 } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import LinearGradient from 'react-native-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import GradientBox from '../components/GradientBox';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import appTheme from '../abTheme';
 
 const ChecklistSelectionScreen = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const scrollBottomPadding = Math.max(insets.bottom, 16) + 24;
   const { type } = route.params || { type: 'kitchen' }; // 'kitchen' or 'restaurant'
 
   const kitchenChecklists = [
@@ -34,26 +42,38 @@ const ChecklistSelectionScreen = () => {
   const title = type === 'kitchen' ? 'Kitchen Checklists' : 'Restaurant Checklists';
 
   const Header = () => (
-    <LinearGradient
+    <GradientBox
       colors={[appTheme.colors.primary, appTheme.colors.secondary]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
+      style={[styles.header, { paddingTop: headerTopPadding }]}
     >
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <MaterialIcons name="arrow-back" size={24} color="white" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{title}</Text>
-        <View style={{ width: 24 }} />
-      </View>
-    </LinearGradient>
+      <TouchableOpacity
+        onPress={() => navigation.goBack()}
+        style={styles.backButton}
+        activeOpacity={0.8}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      >
+        <MaterialIcons name="arrow-back" size={24} color="white" />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
+      <View style={{ width: 32 }} />
+    </GradientBox>
   );
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
       <Header />
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
+        showsVerticalScrollIndicator={true}
+        bounces={true}
+        alwaysBounceVertical={true}
+        scrollEnabled={true}
+        contentInsetAdjustmentBehavior="never"
+      >
         <Text style={styles.subtitle}>Select a checklist to proceed</Text>
         {checklists.map((item) => (
           <TouchableOpacity
@@ -61,7 +81,7 @@ const ChecklistSelectionScreen = () => {
             activeOpacity={0.8}
             onPress={() => navigation.navigate('ChecklistFormScreen', { checklistId: item.id, title: item.title })}
           >
-            <LinearGradient
+            <GradientBox
               colors={['#ffffff', '#fdfdfd']}
               style={styles.card}
             >
@@ -72,7 +92,7 @@ const ChecklistSelectionScreen = () => {
                 <Text style={styles.cardTitle}>{item.title}</Text>
               </View>
               <MaterialIcons name="chevron-right" size={24} color={appTheme.colors.dark + '80'} />
-            </LinearGradient>
+            </GradientBox>
           </TouchableOpacity>
         ))}
       </ScrollView>
@@ -91,15 +111,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 16,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
+    zIndex: 2,
   },
   backButton: {
     padding: 4,
   },
   headerTitle: {
+    flex: 1,
     color: 'white',
     fontSize: 20,
     fontWeight: 'bold',
+    textAlign: 'center',
+  },
+  scrollView: {
+    flex: 1,
   },
   scrollContent: {
     padding: 20,
@@ -140,4 +165,3 @@ const styles = StyleSheet.create({
 });
 
 export default ChecklistSelectionScreen;
-

@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   Image,
   Dimensions,
@@ -12,18 +11,16 @@ import {
   Platform,
   StatusBar,
 } from 'react-native';
-import { db } from '../firebase-config';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-} from '@react-native-firebase/firestore';
+import { FlatList } from 'react-native-gesture-handler';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import firestore from '@react-native-firebase/firestore';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useNavigation } from '@react-navigation/native';
 import { useDispatch, useSelector } from 'react-redux';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setCartData } from '../features/cart-slice';
-import LinearGradient from 'react-native-linear-gradient';
+import { isCartSyncInFlight, wasCartRecentlyAdded } from '../features/cartSyncState';
+import GradientBox from '../components/GradientBox';
 import CartIcon from '../components/cart-icon';
 import ProfileIcon from '../components/profile-icon';
 import appTheme from '../abTheme';
@@ -31,37 +28,99 @@ import logo from '../assets/abLogoIcon.png';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 44) / 2;
+const HOME_CATEGORIES_CACHE_KEY = 'home_categories_cache_v1';
 
 const HomeScreen = () => {
   const navigation = useNavigation();
   const dispatch = useDispatch();
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const listBottomPadding = Math.max(insets.bottom, 16) + 96;
   const [categories, setCategories] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filteredCategories, setFilteredCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const { reduxItems } = useSelector(state => state.cart);
   const { user } = useSelector(state => state.user);
+  const latestReduxItemsRef = React.useRef(reduxItems || {});
 
-  const loadCartData = async () => {
+  useEffect(() => {
+    latestReduxItemsRef.current = reduxItems || {};
+  }, [reduxItems]);
+
+  const loadCartData = useCallback(async () => {
     try {
-      if (!user?.id) {
+      if (!user?.id || isCartSyncInFlight() || wasCartRecentlyAdded(4000)) {
         return;
       }
-      const userCartRef = doc(db, 'userCart', user.id);
-      const cartDoc = await getDoc(userCartRef);
-      if (cartDoc.exists) {
-        dispatch(setCartData(cartDoc.data()));
+      const userCartRef = firestore().collection('userCart').doc(user.id);
+      if (Object.keys(latestReduxItemsRef.current || {}).length === 0) {
+        try {
+          const cachedCart = await userCartRef.get({ source: 'cache' });
+          if (cachedCart.exists && !isCartSyncInFlight() && !wasCartRecentlyAdded(4000)) {
+            dispatch(setCartData(cachedCart.data() || {}));
+          }
+        } catch (e) {
+          // Cache miss is expected on fresh install
+        }
+      }
+      const cartDoc = await userCartRef.get();
+      if (cartDoc.exists && !isCartSyncInFlight() && !wasCartRecentlyAdded(4000)) {
+        dispatch(setCartData(cartDoc.data() || {}));
       }
     } catch (error) {
       console.error('Failed to load cart data:', error);
     }
-  };
+  }, [dispatch, user?.id]);
 
-  const fetchCategories = async () => {
+  const fetchCategories = useCallback(async () => {
+    let hasWarmCache = false;
     try {
+      const cachedJson = await AsyncStorage.getItem(HOME_CATEGORIES_CACHE_KEY);
+      if (cachedJson) {
+        const parsed = JSON.parse(cachedJson);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCategories(parsed);
+          setFilteredCategories(parsed);
+          setLoading(false);
+          hasWarmCache = true;
+        }
+      }
+    } catch (e) {
+      // Ignore cache read failures
+    }
+
+    const catRef = firestore().collection('inventoryCategory');
+
+    if (!hasWarmCache) {
+      try {
+        const cachedSnap = await catRef.get({ source: 'cache' });
+        if (!cachedSnap.empty) {
+          const cachedArr = cachedSnap.docs.map(docSnap => ({
+            id: docSnap.id,
+            ...docSnap.data(),
+          }));
+          setCategories(cachedArr);
+          setFilteredCategories(cachedArr);
+          setLoading(false);
+          hasWarmCache = true;
+        }
+      } catch (e) {
+        // Ignore Firestore cache miss
+      }
+    }
+
+    if (!hasWarmCache) {
       setLoading(true);
-      const catRef = collection(db, 'inventoryCategory');
-      const querySnapshot = await getDocs(catRef);
+    }
+
+    try {
+      const querySnapshot = await catRef.get();
       if (!querySnapshot.empty) {
         const categoriesArray = querySnapshot.docs.map(docSnap => ({
           id: docSnap.id,
@@ -69,24 +128,28 @@ const HomeScreen = () => {
         }));
         setCategories(categoriesArray);
         setFilteredCategories(categoriesArray);
+        AsyncStorage.setItem(
+          HOME_CATEGORIES_CACHE_KEY,
+          JSON.stringify(categoriesArray),
+        ).catch(() => {});
       }
     } catch (error) {
       console.error('Error fetching categories:', error);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([loadCartData(), fetchCategories()]);
     setRefreshing(false);
-  }, []);
+  }, [loadCartData, fetchCategories]);
 
   useEffect(() => {
     loadCartData();
     fetchCategories();
-  }, []);
+  }, [loadCartData, fetchCategories]);
 
   useEffect(() => {
     if (searchQuery.trim() === '') {
@@ -100,11 +163,11 @@ const HomeScreen = () => {
   }, [searchQuery, categories]);
 
   const renderHeader = () => (
-    <LinearGradient
+    <GradientBox
       colors={[appTheme.colors.primary, appTheme.colors.secondary]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
-      style={styles.headerGradient}
+      style={[styles.headerGradient, { paddingTop: headerTopPadding }]}
     >
       <View style={styles.headerTop}>
         <ProfileIcon />
@@ -146,10 +209,10 @@ const HomeScreen = () => {
           </TouchableOpacity>
         )}
       </View>
-    </LinearGradient>
+    </GradientBox>
   );
 
-  const renderCategory = ({ item, index }) => {
+  const renderCategory = useCallback(({ item, index }) => {
     return (
       <TouchableOpacity
         style={[
@@ -169,6 +232,7 @@ const HomeScreen = () => {
             source={{ uri: item.image }}
             style={styles.categoryImage}
             resizeMode="cover"
+            fadeDuration={0}
           />
         </View>
 
@@ -186,7 +250,7 @@ const HomeScreen = () => {
         </View>
       </TouchableOpacity>
     );
-  };
+  }, [navigation]);
 
   return (
     <View style={styles.container}>
@@ -202,8 +266,19 @@ const HomeScreen = () => {
         renderItem={renderCategory}
         keyExtractor={item => item.id}
         numColumns={2}
-        contentContainerStyle={styles.listContainer}
-        showsVerticalScrollIndicator={false}
+        style={styles.list}
+        contentContainerStyle={[styles.listContainer, { paddingBottom: listBottomPadding }]}
+        showsVerticalScrollIndicator={true}
+        bounces={true}
+        alwaysBounceVertical={true}
+        scrollEnabled={true}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="never"
+        removeClippedSubviews={false}
+        initialNumToRender={16}
+        maxToRenderPerBatch={16}
+        windowSize={21}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -253,8 +328,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#F7F8F5',
   },
   headerGradient: {
-    paddingTop:
-      Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 16,
     paddingBottom: 18,
     paddingHorizontal: 16,
     elevation: 5,
@@ -262,6 +335,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.14,
     shadowRadius: 8,
+  },
+  list: {
+    flex: 1,
   },
   headerTop: {
     flexDirection: 'row',

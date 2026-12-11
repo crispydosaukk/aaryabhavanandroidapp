@@ -3,14 +3,13 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   RefreshControl,
-  Image,
-  SafeAreaView,
   Platform,
   StatusBar,
+  FlatList,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSelector } from 'react-redux';
 import { Plus, Calendar, Weight, AlertCircle, PoundSterling } from 'lucide-react-native';
 import WasteItemCard from '../components/wasteItemCard';
@@ -22,6 +21,13 @@ import firestore from '@react-native-firebase/firestore';
 
 const WasteManagementScreen = () => {
   const { user } = useSelector(state => state.user);
+  const insets = useSafeAreaInsets();
+  const headerTopPadding =
+    Math.max(
+      insets.top,
+      Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 20,
+    ) + 10;
+  const listBottomPadding = Math.max(insets.bottom, 16) + 96;
   const [wasteItems, setWasteItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -32,43 +38,73 @@ const WasteManagementScreen = () => {
 
   const closeDialog = () => setDialog(prev => ({ ...prev, visible: false }));
 
+  const getWasteTimestampMs = (createdAt) => {
+    if (!createdAt) return 0;
+    if (typeof createdAt === 'object') {
+      if (typeof createdAt.toMillis === 'function') return createdAt.toMillis();
+      if (typeof createdAt.toDate === 'function') return createdAt.toDate().getTime();
+      if (typeof createdAt._seconds === 'number') return createdAt._seconds * 1000;
+      if (typeof createdAt.seconds === 'number') return createdAt.seconds * 1000;
+    }
+    const parsed = new Date(createdAt).getTime();
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  const sortWasteItemsDesc = (docs) =>
+    docs
+      .map(doc => ({ id: doc.id, ...doc.data() }))
+      .sort((a, b) => getWasteTimestampMs(b.createdAt) - getWasteTimestampMs(a.createdAt))
+      .slice(0, 50);
+
   useEffect(() => {
     if (!user?.id) {
       setLoading(false);
       return;
     }
 
-    const unsubscribe = firestore()
+    let isCancelled = false;
+    const baseQuery = firestore()
       .collection('wastage')
-      .where('userId', '==', user.id)
-      .orderBy('createdAt', 'desc')
-      .limit(50)
-      .onSnapshot(
-        (snapshot) => {
-          const items = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data(),
-          }));
+      .where('userId', '==', user.id);
 
-          setWasteItems(items);
-          calculateTodayStats(items);
-          setLoading(false);
-          setRefreshing(false);
-        },
-        (error) => {
-          console.error('Error fetching waste items:', error);
-          setDialog({
-            visible: true,
-            type: 'error',
-            title: 'Load Failed',
-            message: 'Failed to load waste items. Please pull down to refresh.',
-          });
-          setLoading(false);
-          setRefreshing(false);
-        }
-      );
+    baseQuery
+      .get({ source: 'cache' })
+      .then(cachedSnap => {
+        if (isCancelled || cachedSnap.empty) return;
+        const items = sortWasteItemsDesc(cachedSnap.docs);
+        setWasteItems(items);
+        calculateTodayStats(items);
+        setLoading(false);
+      })
+      .catch(() => {});
 
-    return () => unsubscribe();
+    const unsubscribe = baseQuery.onSnapshot(
+      (snapshot) => {
+        if (isCancelled) return;
+        const items = sortWasteItemsDesc(snapshot.docs);
+        setWasteItems(items);
+        calculateTodayStats(items);
+        setLoading(false);
+        setRefreshing(false);
+      },
+      (error) => {
+        if (isCancelled) return;
+        console.error('Error fetching waste items:', error);
+        setDialog({
+          visible: true,
+          type: 'error',
+          title: 'Load Failed',
+          message: 'Failed to load waste items. Please pull down to refresh.',
+        });
+        setLoading(false);
+        setRefreshing(false);
+      }
+    );
+
+    return () => {
+      isCancelled = true;
+      unsubscribe();
+    };
   }, [user?.id]);
 
   const calculateTodayStats = (items) => {
@@ -123,13 +159,8 @@ const WasteManagementScreen = () => {
       const snapshot = await firestore()
         .collection('wastage')
         .where('userId', '==', user.id)
-        .orderBy('createdAt', 'desc')
-        .limit(50)
         .get();
-      const items = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
+      const items = sortWasteItemsDesc(snapshot.docs);
       setWasteItems(items);
       calculateTodayStats(items);
     } catch (error) {
@@ -177,7 +208,7 @@ const WasteManagementScreen = () => {
     <View style={styles.safeArea}>
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
       <View style={styles.container}>
-        <View style={styles.topBar}>
+        <View style={[styles.topBar, { paddingTop: headerTopPadding }]}>
           <Text style={styles.title}>Waste Management</Text>
           <TouchableOpacity style={styles.addButton} onPress={handleAddWaste} activeOpacity={0.85}>
             <Plus size={18} color={appTheme.colors.white} />
@@ -206,11 +237,18 @@ const WasteManagementScreen = () => {
               colors={[appTheme.colors.primary]}
             />
           }
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={[
+            styles.listContainer,
+            { paddingBottom: listBottomPadding },
+            wasteItems.length === 0 && styles.emptyListContainer,
+          ]}
           style={styles.flatList}
-          showsVerticalScrollIndicator={false}
-          bounces={true}
+          showsVerticalScrollIndicator={true}
           scrollEnabled={true}
+          removeClippedSubviews={false}
+          initialNumToRender={12}
+          keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="never"
         />
 
         <AddWasteModal
@@ -244,7 +282,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 52,
     paddingBottom: 14,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
@@ -306,6 +343,8 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     paddingBottom: 105,
+  },
+  emptyListContainer: {
     flexGrow: 1,
   },
 });

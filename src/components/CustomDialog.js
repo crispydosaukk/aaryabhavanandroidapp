@@ -13,32 +13,38 @@ import appTheme from '../abTheme';
 const TYPE_CONFIG = {
   danger: {
     icon: 'trash-can-outline',
-    bg: '#FBECEB',
-    color: '#B9382F',
+    halo: '#FDF3F2',
+    bg: '#FBE5E3',
+    color: '#C23930',
   },
   error: {
     icon: 'alert-circle-outline',
-    bg: '#FBECEB',
-    color: '#B9382F',
+    halo: '#FDF3F2',
+    bg: '#FBE5E3',
+    color: '#C23930',
   },
   warning: {
     icon: 'alert-outline',
-    bg: '#FFF3E4',
-    color: '#C76A15',
+    halo: '#FFF8EE',
+    bg: '#FFEDD5',
+    color: '#D47218',
   },
   success: {
     icon: 'check-circle-outline',
-    bg: '#EAF4E6',
+    halo: '#F2F8EE',
+    bg: '#E3F2DC',
     color: appTheme.colors.primary,
   },
   logout: {
     icon: 'logout',
-    bg: '#FFF3E4',
-    color: '#C76A15',
+    halo: '#FFF8EE',
+    bg: '#FFEDD5',
+    color: '#D47218',
   },
   info: {
     icon: 'information-outline',
-    bg: '#EAF4E6',
+    halo: '#F2F8EE',
+    bg: '#E3F2DC',
     color: appTheme.colors.primary,
   },
 };
@@ -55,6 +61,7 @@ const CustomDialog = ({
 }) => {
   const cfg = TYPE_CONFIG[type] || TYPE_CONFIG.info;
   const displayIcon = icon || cfg.icon;
+  const hasOptions = Array.isArray(options) && options.length > 0;
   const resolvedButtons =
     buttons && buttons.length > 0
       ? buttons
@@ -72,16 +79,31 @@ const CustomDialog = ({
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback>
             <View style={styles.card}>
-              <View style={styles.headerRow}>
-                <View style={[styles.iconBadge, { backgroundColor: cfg.bg }]}>
-                  <Icon name={displayIcon} size={20} color={cfg.color} />
+              {hasOptions ? (
+                <View style={styles.headerRow}>
+                  <View style={[styles.iconHaloSmall, { backgroundColor: cfg.halo }]}>
+                    <View style={[styles.iconBadgeSmall, { backgroundColor: cfg.bg }]}>
+                      <Icon name={displayIcon} size={20} color={cfg.color} />
+                    </View>
+                  </View>
+                  <View style={styles.headerTextCol}>
+                    {!!title && <Text style={styles.titleLeft}>{title}</Text>}
+                    {!!message && <Text style={styles.messageLeft}>{message}</Text>}
+                  </View>
                 </View>
-                {!!title && <Text style={styles.title}>{title}</Text>}
-              </View>
+              ) : (
+                <View style={styles.heroWrap}>
+                  <View style={[styles.iconHalo, { backgroundColor: cfg.halo }]}>
+                    <View style={[styles.iconBadge, { backgroundColor: cfg.bg }]}>
+                      <Icon name={displayIcon} size={26} color={cfg.color} />
+                    </View>
+                  </View>
+                  {!!title && <Text style={styles.title}>{title}</Text>}
+                  {!!message && <Text style={styles.message}>{message}</Text>}
+                </View>
+              )}
 
-              {!!message && <Text style={styles.message}>{message}</Text>}
-
-              {Array.isArray(options) && options.length > 0 && (
+              {hasOptions && (
                 <View style={styles.optionsList}>
                   {options.map((opt, idx) => (
                     <TouchableOpacity
@@ -116,8 +138,6 @@ const CustomDialog = ({
                   ))}
                 </View>
               )}
-
-              <View style={styles.footerDivider} />
 
               <View
                 style={[
@@ -170,7 +190,7 @@ const CustomDialog = ({
                       style={[
                         styles.btn,
                         styles.primaryBtn,
-                        resolvedButtons.length === 1 && { flex: 0, minWidth: 140 },
+                        resolvedButtons.length === 1 && styles.singlePrimaryBtn,
                       ]}
                       activeOpacity={0.84}
                       onPress={() => {
@@ -194,71 +214,114 @@ const CustomDialog = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 26, 18, 0.36)',
+    backgroundColor: 'rgba(18, 25, 16, 0.44)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
   },
   card: {
     width: '100%',
-    maxWidth: 344,
+    maxWidth: 336,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 16,
+    borderRadius: 26,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 20,
     borderWidth: 1,
-    borderColor: '#E6ECE0',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
+    borderColor: '#E8EFE2',
+    elevation: 6,
+    shadowColor: '#1B2817',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+  },
+  heroWrap: {
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  iconHalo: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  iconBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#1D261B',
+    textAlign: 'center',
+    letterSpacing: 0.1,
+    marginBottom: 6,
+  },
+  message: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#5F6A5B',
+    textAlign: 'center',
+    paddingHorizontal: 4,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 14,
   },
-  iconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+  iconHaloSmall: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
   },
-  title: {
+  iconBadgeSmall: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTextCol: {
     flex: 1,
-    fontSize: 17.5,
-    fontWeight: '700',
+  },
+  titleLeft: {
+    fontSize: 17,
+    fontWeight: '800',
     color: '#1D261B',
   },
-  message: {
-    fontSize: 14.5,
-    lineHeight: 21,
-    color: '#5A6456',
-    marginBottom: 16,
+  messageLeft: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: '#5F6A5B',
+    marginTop: 2,
   },
   optionsList: {
     width: '100%',
-    marginBottom: 14,
+    marginBottom: 16,
     gap: 8,
   },
   optionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F7F9F4',
-    borderRadius: 13,
+    backgroundColor: '#F7FAF4',
+    borderRadius: 15,
     paddingHorizontal: 12,
     paddingVertical: 11,
     borderWidth: 1,
-    borderColor: '#E5EBD9',
+    borderColor: '#E5ECD9',
   },
   optionIconWrap: {
     width: 38,
     height: 38,
-    borderRadius: 10,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
@@ -276,45 +339,45 @@ const styles = StyleSheet.create({
     color: '#6E7869',
     marginTop: 1,
   },
-  footerDivider: {
-    height: 1,
-    backgroundColor: '#F0F3EB',
-    marginBottom: 12,
-  },
   buttonRow: {
     flexDirection: 'row',
     width: '100%',
     gap: 10,
   },
   singleButtonRow: {
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
   },
   btn: {
     flex: 1,
-    height: 44,
-    borderRadius: 12,
+    height: 45,
+    borderRadius: 22,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  singlePrimaryBtn: {
+    flex: 0,
+    minWidth: 160,
+    paddingHorizontal: 28,
   },
   cancelBtn: {
     backgroundColor: '#F4F6F1',
     borderWidth: 1,
-    borderColor: '#DFE5D8',
+    borderColor: '#E0E6DA',
   },
   cancelBtnText: {
     fontSize: 14.5,
-    fontWeight: '600',
-    color: '#4E5849',
+    fontWeight: '700',
+    color: '#515B4C',
   },
   destructiveBtn: {
-    backgroundColor: '#FBECEB',
+    backgroundColor: '#FCECEA',
     borderWidth: 1,
-    borderColor: '#F1C6C3',
+    borderColor: '#F5C7C4',
   },
   destructiveBtnText: {
     fontSize: 14.5,
     fontWeight: '700',
-    color: '#B9382F',
+    color: '#C23930',
   },
   primaryBtn: {
     backgroundColor: appTheme.colors.primary,
@@ -323,6 +386,7 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
     color: '#FFFFFF',
+    letterSpacing: 0.2,
   },
 });
 

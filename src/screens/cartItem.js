@@ -22,6 +22,7 @@ const CartItem = ({
     item.allowZeroOrder === 'true' ||
     item.shelfLife === 'S';
   const isIncreaseDisabled = !allowZeroOrder && Number(item.availableQuantity ?? 0) <= 0;
+  const displayAvailable = Math.max(0, Number(item.availableQuantity ?? 0) || 0);
 
   const handleRemove = () => {
     onRemove(item);
@@ -41,7 +42,7 @@ const CartItem = ({
         <Text style={styles.itemBrand}>{item.brand || item.vendor || 'No brand'}</Text>
         {!isShortShelfLife && (
           <Text style={styles.itemStock}>
-            Available: {item.availableQuantity} {item.units}
+            Available: {displayAvailable} {item.units}
           </Text>
         )}
       </View>
@@ -49,20 +50,11 @@ const CartItem = ({
       <View style={styles.rightContainer}>
         <View style={styles.quantityControls}>
           <TouchableOpacity
-            style={[
-              styles.decreaseButton,
-              currentQuantity <= 1 && styles.decreaseButtonDisabled,
-            ]}
+            style={styles.decreaseButton}
             onPress={() => onQuantityChange(item, 'decrease')}
-            disabled={currentQuantity <= 1}
             activeOpacity={0.75}
           >
-            <Text
-              style={[
-                styles.decreaseButtonText,
-                currentQuantity <= 1 && styles.disabledButtonText,
-              ]}
-            >
+            <Text style={styles.decreaseButtonText}>
               −
             </Text>
           </TouchableOpacity>
@@ -73,7 +65,6 @@ const CartItem = ({
               isIncreaseDisabled && styles.increaseButtonDisabled,
             ]}
             onPress={() => onQuantityChange(item, 'increase')}
-            disabled={isIncreaseDisabled}
             activeOpacity={0.75}
           >
             <Text style={styles.increaseButtonText}>+</Text>
